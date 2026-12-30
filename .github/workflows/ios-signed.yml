@@ -47,7 +47,7 @@ jobs:
           ls -l "$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
 
       - name: Prepare Flutter iOS config
-        run: flutter build ios --release --config-only
+        run: flutter build ios --release --config-only --no-codesign
 
       - name: Build Xcode archive (automatic signing)
         run: |
