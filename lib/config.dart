@@ -21,7 +21,7 @@ List<AppCity> APP_CITIES = [];
 class AppConfig {
   /// ⭐ Точка входа: домен, с которого приложение тянет список филиалов.
   /// Дальше всё (меню, акции, баннеры) идёт с домена выбранного филиала.
-  static const String bootstrapHost = 'https://xn--90aydp7c.xn--p1ai';
+  static const String bootstrapHost = 'https://aero51.ru';
 
   static String apiHost = bootstrapHost;
 
