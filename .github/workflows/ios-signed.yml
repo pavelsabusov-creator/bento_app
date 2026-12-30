@@ -46,24 +46,18 @@ jobs:
           chmod 600 "$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
           ls -l "$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
 
-      - name: Prepare Flutter iOS config
-        run: flutter build ios --release --config-only --no-codesign
+      - name: Build Flutter iOS (unsigned)
+        run: flutter build ios --release --no-codesign
 
-      - name: Build Xcode archive (automatic signing)
+      - name: Archive by xcodebuild (unsigned)
         run: |
-          xcodebuild \
+          xcodebuild archive \
             -workspace ios/Runner.xcworkspace \
             -scheme Runner \
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath build/ios/archive/Runner.xcarchive \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            CODE_SIGN_STYLE=Automatic \
-            archive
+            CODE_SIGNING_ALLOWED=NO
 
       - name: Export signed IPA
         run: |
