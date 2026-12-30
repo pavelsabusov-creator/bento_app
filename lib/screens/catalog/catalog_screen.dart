@@ -33,6 +33,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
   int? _selectedCategoryId;
   String _search = '';
   ScrollController _catalogScrollCtrl = ScrollController();
+  bool _showBackToTop = false;
   StreamSubscription? _wsSub;
   CatalogService? _catalog;
   CityService? _cityService;
@@ -54,6 +55,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
   @override
   void initState() {
     super.initState();
+    _catalogScrollCtrl.addListener(_onCatalogScroll);
     _wsSub = WsService.instance.events.listen((event) {
       final table = event['table'];
       if (table == 'products' ||
@@ -100,10 +102,19 @@ class _CatalogScreenState extends State<CatalogScreen> {
 
   @override
   void dispose() {
+    _catalogScrollCtrl.removeListener(_onCatalogScroll);
     _wsSub?.cancel();
     _cityService?.removeListener(_onCityChanged);
     _catalogScrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _onCatalogScroll() {
+    if (!_catalogScrollCtrl.hasClients) return;
+    final show = _catalogScrollCtrl.offset > 100;
+    if (show != _showBackToTop && mounted) {
+      setState(() => _showBackToTop = show);
+    }
   }
 
   /// Смена города: сбрасываем выбранную категорию и поиск
@@ -270,7 +281,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
             ],
           ),
           // Кнопка "Наверх"
-          Positioned(
+          if (_showBackToTop)
+            Positioned(
             left: 16,
             bottom: 56,
             child: Opacity(

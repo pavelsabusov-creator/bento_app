@@ -1661,7 +1661,7 @@ class _CartScreenState extends State<CartScreen> {
                     backgroundColor: state.checkoutDisabled
                         ? const Color(0xFF95A5A6)
                         : const Color(0xFF27AE60),
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10)),
                   ),
@@ -1672,13 +1672,17 @@ class _CartScreenState extends State<CartScreen> {
                           child: CircularProgressIndicator(
                               color: Colors.white, strokeWidth: 2),
                         )
-                      : Text(
-                          state.checkoutBtnText,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              height: 1.2),
+                      : FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            state.checkoutBtnText,
+                            textAlign: TextAlign.center,
+                            maxLines: 3,
+                            style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                height: 1.15),
+                          ),
                         ),
                 ),
               ),

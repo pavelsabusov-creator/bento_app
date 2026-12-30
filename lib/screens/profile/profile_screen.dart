@@ -23,6 +23,7 @@ import '../../services/ws_service.dart';
 import 'bonus_history_screen.dart';
 import 'review_form_screen.dart';
 import '../cart/cart_screen.dart';
+import '../main_shell.dart';
 import '../../services/address_service.dart';
 import '../../services/city_service.dart';
 
@@ -290,9 +291,14 @@ class _ProfileScreenState extends State<ProfileScreen>
     }
 
     if (!mounted) return;
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const CartScreen()),
-    );
+    final shell = MainShell.shellKey.currentState;
+    if (shell != null) {
+      shell.switchToCart();
+    } else {
+      Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const CartScreen()),
+      );
+    }
   }
 
   Future<void> _cancelOrder(Map<String, dynamic> order) async {
