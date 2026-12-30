@@ -1,0 +1,2574 @@
+﻿=== LOGOUT ISSUE CONTEXT ===
+Дата: 2026-11-01 10:53:01
+
+########## lib\services\auth_service.dart  (150 строк) ##########
+import 'package:flutter/foundation.dart';
+import '../api/api_client.dart';
+import '../config.dart';
+
+class AuthService {
+  /// Отправить код. Как сайт: POST /api/auth/send_code {phone, method}.
+  /// method: 'sms' | 'max_otp' | 'reverse_flash_call'
+  static Future<Map<String, dynamic>> sendCode(
+    String phone, {
+    String method = 'sms',
+  }) async {
+    final data = await ApiClient.post(
+      '/api/auth/send_code',
+      body: {'phone': phone, 'method': method},
+      withAuth: false,
+    );
+    return Map<String, dynamic>.from(data);
+  }
+
+  /// Проверить код. Как сайт: {request_id, code, phone}.
+  static Future<Map<String, dynamic>> verifyCode({
+    required String phone,
+    required String code,
+    required String requestId,
+  }) async {
+    final data = await ApiClient.post(
+      '/api/auth/verify_code',
+      body: {
+        'request_id': requestId,
+        'code': code,
+        'phone': phone,
+      },
+      withAuth: false,
+    );
+    final map = Map<String, dynamic>.from(data);
+    if (map['status'] == 'ok') {
+      await _persistAuth(map);
+    }
+    return map;
+  }
+
+  /// Опрос статуса для reverse_flash_call.
+  /// GET /api/auth/verify_status/{requestId}
+  static Future<Map<String, dynamic>> verifyStatus(String requestId) async {
+    final data = await ApiClient.get(
+      '/api/auth/verify_status/$requestId',
+      withAuth: false,
+    );
+    return Map<String, dynamic>.from(data);
+  }
+
+  /// Подтверждение для reverse_flash_call.
+  /// Ровно как сайт: verify_code с code='__verified__'.
+  static Future<Map<String, dynamic>> verifyReverseCall({
+    required String phone,
+    required String requestId,
+  }) async {
+    return verifyCode(
+      phone: phone,
+      code: '__verified__',
+      requestId: requestId,
+    );
+  }
+
+  static Future<void> _persistAuth(Map<String, dynamic> map) async {
+    if (map['token'] != null) {
+      await AppConfig.saveJwtToken(map['token'].toString());
+    }
+    final client = map['client'];
+    if (client is Map && client['phone'] != null) {
+      await AppConfig.saveClientPhone(client['phone'].toString());
+    } else if (map['phone'] != null) {
+      await AppConfig.saveClientPhone(map['phone'].toString());
+    }
+  }
+
+  static Future<Map<String, dynamic>> register({
+    required String phone,
+    required String name,
+    required String birthday,
+    required String street,
+    required String house,
+    required String entrance,
+    required String floor,
+    required String apartment,
+    required String addressComment,
+  }) async {
+    final data = await ApiClient.post(
+      '/api/auth/register',
+      body: {
+        'phone': phone,
+        'name': name,
+        'birthday': birthday,
+        'street': street,
+        'house': house,
+        'entrance': entrance,
+        'floor': floor,
+        'apartment': apartment,
+        'address_comment': addressComment,
+      },
+      withAuth: false,
+    );
+    final map = Map<String, dynamic>.from(data);
+    if (map['status'] == 'ok') {
+      await _persistAuth(map);
+    }
+    return map;
+  }
+
+  static Future<void> logout() async {
+    try {
+      await ApiClient.post('/api/auth/logout');
+    } catch (_) {}
+    await AppConfig.clearJwtToken();
+    await AppConfig.clearSessionCookie();
+  }
+
+  static Future<Map<String, dynamic>?> checkMe() async {
+    final hosts = <String>[];
+    if (AppConfig.apiHost.isNotEmpty) hosts.add(AppConfig.apiHost);
+    for (final h in AppConfig.getAllApiHosts()) {
+      if (!hosts.contains(h)) hosts.add(h);
+    }
+    for (final host in hosts) {
+      try {
+        final data = await ApiClient.getOnHost('/api/auth/me', host, withAuth: true);
+        if (data is Map && data['is_authenticated'] == true) {
+          final client = data['client'];
+          if (client is Map) {
+            debugPrint('AUTH: авторизован через $host');
+            return Map<String, dynamic>.from(client);
+          }
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  static Future<bool> isTokenValid() async {
+    final cookie = await AppConfig.getSessionCookie();
+    if (cookie != null && cookie.isNotEmpty) return true;
+    final token = await AppConfig.getJwtToken();
+    return token != null && token.isNotEmpty;
+  }
+
+  static Future<List<Map<String, dynamic>>> getPublicReviews() async {
+    try {
+      final data = await ApiClient.get('/api/reviews/public', withAuth: false);
+      if (data is Map && data['reviews'] is List) {
+        return (data['reviews'] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+      return [];
+    } catch (_) {
+      return [];
+    }
+  }
+}
+########## END lib\services\auth_service.dart ##########
+
+########## lib\services\auth_state.dart  (63 строк) ##########
+import 'package:flutter/foundation.dart';
+
+import 'auth_service.dart';
+
+/// Р“Р»РѕР±Р°Р»СЊРЅРѕРµ СЃРѕСЃС‚РѕСЏРЅРёРµ Р°РІС‚РѕСЂРёР·Р°С†РёРё.
+/// РҐСЂР°РЅРёС‚: Р°РІС‚РѕСЂРёР·РѕРІР°РЅ Р»Рё РєР»РёРµРЅС‚, РґР°РЅРЅС‹Рµ РєР»РёРµРЅС‚Р°.
+/// РЈРІРµРґРѕРјР»СЏРµС‚ РїРѕРґРїРёСЃС‡РёРєРѕРІ РїСЂРё РёР·РјРµРЅРµРЅРёРё вЂ” РёРєРѕРЅРєР° РїСЂРѕС„РёР»СЏ РІ С€Р°РїРєРµ/РјРµРЅСЋ
+/// РїРµСЂРµСЂРёСЃРѕРІС‹РІР°РµС‚СЃСЏ Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё.
+class AuthState extends ChangeNotifier {
+  Map<String, dynamic>? client;
+  bool loading = false;
+  bool _initialized = false;
+
+  bool get isAuthenticated => client != null;
+  int get bonus => (client?['bonus'] is num) ? (client!['bonus'] as num).toInt() : 0;
+  String get name => client?['name']?.toString() ?? '';
+  String get phone => client?['phone']?.toString() ?? '';
+  bool get isBlocked => (client?['is_blocked'] == 1);
+
+  /// РџРµСЂРІРёС‡РЅР°СЏ РїСЂРѕРІРµСЂРєР° (РїСЂРё СЃС‚Р°СЂС‚Рµ РїСЂРёР»РѕР¶РµРЅРёСЏ).
+  Future<void> load() async {
+    if (_initialized) return;
+    _initialized = true;
+    await refresh();
+  }
+
+  /// РџРµСЂРµР·Р°РіСЂСѓР¶Р°РµС‚ РґР°РЅРЅС‹Рµ РєР»РёРµРЅС‚Р° СЃ СЃРµСЂРІРµСЂР° (СЃ РјРёРіР°РЅРёРµРј Р·Р°РіСЂСѓР·РєРё).
+  Future<void> refresh() async {
+    loading = true;
+    notifyListeners();
+    try {
+      final me = await AuthService.checkMe();
+      client = me;
+    } catch (_) {
+      client = null;
+    } finally {
+      loading = false;
+      notifyListeners();
+    }
+  }
+
+  /// в­ђ РўРёС…РѕРµ РѕР±РЅРѕРІР»РµРЅРёРµ РїСЂРё СЃРјРµРЅРµ РіРѕСЂРѕРґР° вЂ” Р±РµР· РјРёРіР°РЅРёСЏ Р·Р°РіСЂСѓР·РєРё.
+  /// Р•СЃР»Рё РЅР° РЅРѕРІРѕРј VPS РєР»РёРµРЅС‚ РµС‰С‘ РЅРµ СЃРёРЅС…СЂРѕРЅРёР·РёСЂРѕРІР°РЅ вЂ” РќР• СЃР±СЂР°СЃС‹РІР°РµРј
+  /// С‚РµРєСѓС‰РµРіРѕ РєР»РёРµРЅС‚Р° (РѕРЅ РІР°Р»РёРґРµРЅ, РїСЂРѕСЃС‚Рѕ Р±Р°Р·Р° РґРѕРіРѕРЅРёС‚).
+  Future<void> onCityChanged() async {
+    try {
+      final me = await AuthService.checkMe();
+      if (me != null) {
+        client = me;
+        notifyListeners();
+      }
+      // Р•СЃР»Рё me == null вЂ” РќР• С‚СЂРѕРіР°РµРј client, С‡С‚РѕР±С‹ РёРєРѕРЅРєР° РЅРµ РїРѕРіР°СЃР»Р°
+      // (РєР»РёРµРЅС‚ РјРѕР¶РµС‚ Р±С‹С‚СЊ РµС‰С‘ РЅРµ СЃРёРЅС…СЂРѕРЅРёР·РёСЂРѕРІР°РЅ РЅР° СЌС‚РѕРј VPS).
+    } catch (_) {
+      // СЃРµС‚СЊ вЂ” С‚РѕР¶Рµ РЅРёС‡РµРіРѕ РЅРµ РґРµР»Р°РµРј
+    }
+  }
+
+  /// РЈСЃС‚Р°РЅР°РІР»РёРІР°РµС‚ РєР»РёРµРЅС‚Р° РІСЂСѓС‡РЅСѓСЋ (РїРѕСЃР»Рµ Р»РѕРіРёРЅР°/СЂРµРіРёСЃС‚СЂР°С†РёРё).
+  void setClient(Map<String, dynamic>? c) {
+    client = c;
+    notifyListeners();
+  }
+
+  /// Р’С‹С…РѕРґ.
+  Future<void> logout() async {
+    await AuthService.logout();
+    client = null;
+    notifyListeners();
+  }
+}
+########## END lib\services\auth_state.dart ##########
+
+########## lib\screens\auth\login_screen.dart  (244 строк) ##########
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../services/auth_service.dart';
+import 'sms_code_screen.dart';
+import 'call_verify_screen.dart';
+
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key});
+
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  final _phoneCtrl = TextEditingController();
+  bool _loading = false;
+  String _error = '';
+  String _method = 'sms'; // 'sms' | 'max_otp' | 'reverse_flash_call'
+
+  @override
+  void dispose() {
+    _phoneCtrl.dispose();
+    super.dispose();
+  }
+
+  String _digits(String s) => s.replaceAll(RegExp(r'\D'), '');
+
+  String _normalizePhone(String raw) {
+    var val = _digits(raw);
+    if (val.length > 10) val = val.substring(0, 10);
+    if (val.isEmpty) return '';
+    return '+7$val';
+  }
+
+  Future<void> _sendCode() async {
+    setState(() {
+      _error = '';
+      _loading = true;
+    });
+    try {
+      final raw = _phoneCtrl.text.trim();
+      final digits = _digits(raw);
+      if (digits.length != 10) {
+        setState(() => _error = 'Введите 10 цифр номера (без +7)');
+        return;
+      }
+
+      final normalized = _normalizePhone(raw);
+
+      // ⭐ Передаём выбранный метод, как сайт ⭐
+      final data = await AuthService.sendCode(normalized, method: _method);
+      if (!mounted) return;
+
+      if (data['status'] == 'ok') {
+        final phone = data['phone']?.toString() ?? normalized;
+        final method = data['method']?.toString() ?? _method;
+        final requestId = data['request_id']?.toString() ?? '';
+
+        if (method == 'reverse_flash_call') {
+          final number = data['number_to_call']?.toString() ?? '';
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (_) => CallVerifyScreen(
+                phone: phone,
+                numberToCall: number,
+                requestId: requestId,
+              ),
+            ),
+          );
+        } else {
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (_) => SmsCodeScreen(
+                phone: phone,
+                method: method,
+                requestId: requestId,
+              ),
+            ),
+          );
+        }
+      } else {
+        setState(() => _error =
+            data['error']?.toString() ?? 'Ошибка отправки кода');
+      }
+    } catch (e) {
+      setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Widget _methodButton({
+    required String value,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+  }) {
+    final active = _method == value;
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: _loading ? null : () => setState(() => _method = value),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        margin: const EdgeInsets.only(bottom: 8),
+        decoration: BoxDecoration(
+          color: active ? const Color(0xFFFFF3E0) : Colors.white,
+          border: Border.all(
+            color: active ? const Color(0xFFFF9800) : const Color(0xFFECF0F1),
+            width: 2,
+          ),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, color: active ? const Color(0xFFE65100) : Colors.grey),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      color: active
+                          ? const Color(0xFFE65100)
+                          : const Color(0xFF2C3E50),
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  ),
+                ],
+              ),
+            ),
+            if (active)
+              const Icon(Icons.check_circle, color: Color(0xFFFF9800)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Вход в Bento')),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 12),
+            const Icon(Icons.lunch_dining, size: 64, color: Color(0xFFFF9800)),
+            const SizedBox(height: 16),
+            const Text(
+              'Введите номер телефона',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              '10 цифр, без +7',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _phoneCtrl,
+              keyboardType: TextInputType.phone,
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(10),
+              ],
+              decoration: const InputDecoration(
+                labelText: 'Телефон',
+                hintText: '999 123-45-67',
+                border: OutlineInputBorder(),
+                prefixIcon: Icon(Icons.phone),
+                prefixText: '+7 ',
+                prefixStyle: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFFFF9800),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Выберите способ подтверждения',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF2C3E50),
+              ),
+            ),
+            const SizedBox(height: 10),
+            _methodButton(
+              value: 'sms',
+              icon: Icons.sms,
+              title: 'SMS',
+              subtitle: 'Код придёт в SMS',
+            ),
+            _methodButton(
+              value: 'max_otp',
+              icon: Icons.chat_bubble,
+              title: 'MAX',
+              subtitle: 'Код придёт сообщением в MAX',
+            ),
+            _methodButton(
+              value: 'reverse_flash_call',
+              icon: Icons.phone_in_talk,
+              title: 'Обратный звонок',
+              subtitle: 'Позвоните на номер — подтверждение автоматически',
+            ),
+            const SizedBox(height: 8),
+            FilledButton(
+              onPressed: _loading ? null : _sendCode,
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFFF9800),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+              ),
+              child: _loading
+                  ? const SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2,
+                      ),
+                    )
+                  : const Text('Получить код', style: TextStyle(fontSize: 16)),
+            ),
+            if (_error.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.red.shade50,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.red),
+                ),
+                child:
+                    Text(_error, style: TextStyle(color: Colors.red.shade900)),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+########## END lib\screens\auth\login_screen.dart ##########
+
+########## lib\screens\profile\profile_screen.dart  (1568 строк) ##########
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../api/api_client.dart';
+import '../../services/street_service.dart';
+import '../../config.dart';
+import '../../services/auth_service.dart';
+import '../../widgets/no_refresh.dart';
+import '../../widgets/product_image.dart';
+import '../../widgets/photo_viewer.dart';
+import '../../services/cart_service.dart';
+import '../../services/snack_service.dart';
+import '../../services/local_notif_service.dart';
+import '../../services/order_service.dart';
+import '../../services/ws_service.dart';
+import 'bonus_history_screen.dart';
+import 'review_form_screen.dart';
+import '../cart/cart_screen.dart';
+
+class ProfileScreen extends StatefulWidget {
+  /// РРЅРґРµРєСЃ РІРєР»Р°РґРєРё РїСЂРё РѕС‚РєСЂС‹С‚РёРё:
+  ///   0 вЂ” Р—Р°РєР°Р·С‹
+  ///   1 вЂ” РћС‚Р·С‹РІС‹
+  ///   2 вЂ” РџСЂРѕС„РёР»СЊ
+  final int initialTabIndex;
+
+  const ProfileScreen({super.key, this.initialTabIndex = 0});
+
+  @override
+  State<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends State<ProfileScreen>
+    with SingleTickerProviderStateMixin {
+  Map<String, dynamic>? _client;
+  List<Map<String, dynamic>> _orders = [];
+  List<Map<String, dynamic>> _addresses = [];
+  List<Map<String, dynamic>> _reviews = [];
+  bool _loading = true;
+  bool _noConnection = false;
+
+  late TabController _tabController;
+  StreamSubscription? _wsSub;
+  final Map<int, String> _lastStatus = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(
+      length: 3,
+      vsync: this,
+      initialIndex: widget.initialTabIndex.clamp(0, 2),
+    );
+    _load();
+    _initWs();
+  }
+
+  void _initWs() {
+    _wsSub = WsService.instance.events.listen((event) async {
+      if (!mounted) return;
+      final table = event['table'];
+      if (table != 'orders' && table != 'clients') return;
+
+      try {
+        final orders = await OrderService.getOrders(limit: 50);
+        if (!mounted) return;
+
+        for (final o in orders) {
+          final oid = (o['id'] is int)
+              ? o['id'] as int
+              : int.tryParse('${o['id']}') ?? 0;
+          final newStatus = (o['status'] ?? '').toString();
+          final oldStatus = _lastStatus[oid];
+          if (oldStatus != null && oldStatus != newStatus) {
+            await LocalNotifService.show(
+              id: oid,
+              title: 'Р—Р°РєР°Р· в„–${o['order_number'] ?? oid}',
+              body: _statusPushText(newStatus),
+            );
+          }
+          _lastStatus[oid] = newStatus;
+        }
+
+        setState(() => _orders = orders);
+      } catch (e) {
+        debugPrint('WS orders reload error: $e');
+      }
+    });
+  }
+
+  String _statusPushText(String status) {
+    switch (status) {
+      case 'РќРѕРІС‹Р№':
+        return 'Р—Р°РєР°Р· РїСЂРёРЅСЏС‚';
+      case 'РќР° РєСѓС…РЅРµ':
+      case 'Р“РѕС‚РѕРІРёС‚СЃСЏ':
+        return 'Р“РѕС‚РѕРІРёС‚СЃСЏ';
+      case 'Р“РѕС‚РѕРІ':
+        return 'РџРѕС‡С‚Рё РіРѕС‚РѕРІ';
+      case 'Р’ РїСѓС‚Рё':
+        return 'РљСѓСЂСЊРµСЂ РІ РїСѓС‚Рё';
+      case 'РЎР°РјРѕРІС‹РІРѕР·':
+        return 'Р“РѕС‚РѕРІ Рє СЃР°РјРѕРІС‹РІРѕР·Сѓ';
+      case 'Р’С‹РїРѕР»РЅРµРЅ':
+        return 'Р—Р°РєР°Р· РІС‹РїРѕР»РЅРµРЅ';
+      case 'РћС‚РјРµРЅС‘РЅ':
+      case 'РћС‚РјРµРЅРµРЅ':
+        return 'Р—Р°РєР°Р· РѕС‚РјРµРЅС‘РЅ';
+      default:
+        return 'РЎС‚Р°С‚СѓСЃ: $status';
+    }
+  }
+
+  @override
+  void dispose() {
+    _wsSub?.cancel();
+    _tabController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      // в­ђ РџСЂРѕРІРµСЂРєР° СЃРµС‚Рё в­ђ
+      final hasInternet = await _checkInternet();
+      if (!mounted) return;
+      if (!hasInternet) {
+        setState(() {
+          _noConnection = true;
+          _loading = false;
+        });
+        return;
+      }
+      _noConnection = false;
+      setState(() {});
+
+      final me = await AuthService.checkMe();
+      final orders = await OrderService.getOrders(limit: 50);
+      final addresses = await _fetchAddresses();
+      final reviews = await _fetchReviews();
+      if (!mounted) return;
+      setState(() {
+        _client = me;
+        _orders = orders;
+        _addresses = addresses;
+        _reviews = reviews;
+      });
+
+      for (final o in orders) {
+        final oid = (o['id'] is int)
+            ? o['id'] as int
+            : int.tryParse('${o['id']}') ?? 0;
+        _lastStatus[oid] = (o['status'] ?? '').toString();
+      }
+    } catch (e) {
+      debugPrint('Profile error: $e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<bool> _checkInternet() async {
+    try {
+      await ApiClient.get('/api/catalog/version', withAuth: false)
+          .timeout(const Duration(seconds: 5));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchAddresses() async {
+    try {
+      final data = await ApiClient.get('/api/client/addresses');
+      if (data is Map && data['addresses'] is List) {
+        return (data['addresses'] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchReviews() async {
+    try {
+      final data = await ApiClient.get('/api/reviews/my');
+      if (data is Map && data['reviews'] is List) {
+        return (data['reviews'] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  Future<void> _logout() async {
+    await AuthService.logout();
+    if (!mounted) return;
+    context.read<CartService>().clear();
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => const _LoggedOutScreen()),
+    );
+  }
+
+  void _openBonusHistory() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const BonusHistoryScreen()),
+    );
+  }
+
+  Future<void> _repeatOrder(int orderId) async {
+    final cart = context.read<CartService>();
+    final hasExisting = cart.items.isNotEmpty;
+
+    if (hasExisting) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: const Text('РџРѕРІС‚РѕСЂРёС‚СЊ Р·Р°РєР°Р·'),
+          content: const Text(
+            'Р’ РєРѕСЂР·РёРЅРµ СѓР¶Рµ РµСЃС‚СЊ С‚РѕРІР°СЂС‹.\n\n'
+            'РџСЂРё РїРѕРІС‚РѕСЂРµРЅРёРё Р·Р°РєР°Р·Р° С‚РµРєСѓС‰Р°СЏ РєРѕСЂР·РёРЅР° Р±СѓРґРµС‚ Р·Р°РјРµРЅРµРЅР° '
+            'РЅР° С‚РѕРІР°СЂС‹ РёР· СЌС‚РѕРіРѕ Р·Р°РєР°Р·Р°.\n\n'
+            'РџСЂРѕРґРѕР»Р¶РёС‚СЊ?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('РћС‚РјРµРЅР°'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              style: TextButton.styleFrom(foregroundColor: Colors.red),
+              child: const Text('Р—Р°РјРµРЅРёС‚СЊ'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+
+    final res = await OrderService.repeatOrder(orderId);
+    if (!mounted) return;
+
+    if (res['status'] != 'ok') {
+      SnackService.error(res['error']?.toString() ?? 'РћС€РёР±РєР° РїРѕРІС‚РѕСЂР°');
+      return;
+    }
+
+    final products = (res['products'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+
+    if (products.isEmpty) {
+      SnackService.error('Р’ Р·Р°РєР°Р·Рµ РЅРµС‚ С‚РѕРІР°СЂРѕРІ');
+      return;
+    }
+
+    await cart.clear();
+    for (final p in products) {
+      await cart.addFromOrderItem(p);
+    }
+
+    if (!mounted) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const CartScreen()),
+    );
+  }
+
+  Future<void> _openReviewForm(Map<String, dynamic> order) async {
+    final orderId = order['id'] is int
+        ? order['id'] as int
+        : int.tryParse(order['id']?.toString() ?? '') ?? 0;
+    final orderNumber =
+        order['order_number']?.toString() ?? orderId.toString();
+
+    final result = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => ReviewFormScreen(
+          orderId: orderId,
+          orderNumber: orderNumber,
+        ),
+      ),
+    );
+
+    if (result == true) {
+      await _load();
+    }
+  }
+
+  Future<void> _deleteProfile() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('РЈРґР°Р»РµРЅРёРµ РїСЂРѕС„РёР»СЏ'),
+        content: const Text(
+          'Р’РќРРњРђРќРР•! Р­С‚Рѕ РґРµР№СЃС‚РІРёРµ РЅРµРѕР±СЂР°С‚РёРјРѕ.\n\n'
+          'Р’СЃРµ РґР°РЅРЅС‹Рµ (РёРјСЏ, Р°РґСЂРµСЃР°, Р±РѕРЅСѓСЃС‹) Р±СѓРґСѓС‚ СѓРґР°Р»РµРЅС‹. '
+          'РћСЃС‚Р°РЅРµС‚СЃСЏ С‚РѕР»СЊРєРѕ РЅРѕРјРµСЂ С‚РµР»РµС„РѕРЅР°.\n\n'
+          'РџСЂРѕРґРѕР»Р¶РёС‚СЊ?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('РћС‚РјРµРЅР°'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text('РЈРґР°Р»РёС‚СЊ'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    try {
+      await ApiClient.post('/api/client/profile/delete');
+      await AuthService.logout();
+      if (!mounted) return;
+      SnackService.error('РџСЂРѕС„РёР»СЊ СѓРґР°Р»С‘РЅ. РћСЃС‚Р°Р»СЃСЏ С‚РѕР»СЊРєРѕ РЅРѕРјРµСЂ С‚РµР»РµС„РѕРЅР°.');
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const _LoggedOutScreen()),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      SnackService.error('РћС€РёР±РєР°: $e');
+    }
+  }
+
+  Future<void> _addAddress() async {
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => const _AddressModal(),
+    );
+    if (result == null) return;
+    try {
+      await ApiClient.post('/api/client/addresses/add', body: result);
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      SnackService.error('РћС€РёР±РєР°: $e');
+    }
+  }
+
+  Future<void> _editAddress(Map<String, dynamic> address) async {
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _AddressModal(initial: address),
+    );
+    if (result == null) return;
+    result['id'] = address['id'];
+    try {
+      await ApiClient.post('/api/client/addresses/update', body: result);
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      SnackService.error('РћС€РёР±РєР°: $e');
+    }
+  }
+
+  Future<void> _deleteAddress(Map<String, dynamic> address) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('РЈРґР°Р»РёС‚СЊ Р°РґСЂРµСЃ?'),
+        content: Text('РђРґСЂРµСЃ В«${_addressLine(address)}В» Р±СѓРґРµС‚ СѓРґР°Р»С‘РЅ.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('РћС‚РјРµРЅР°'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text('РЈРґР°Р»РёС‚СЊ'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ApiClient.post('/api/client/addresses/delete', body: {
+        'id': address['id'],
+      });
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      SnackService.error('РћС€РёР±РєР°: $e');
+    }
+  }
+
+  String _addressLine(Map<String, dynamic> a) {
+    final parts = [
+      a['street']?.toString() ?? '',
+      (a['house']?.toString().isNotEmpty ?? false) ? 'Рґ. ${a['house']}' : '',
+      (a['entrance']?.toString().isNotEmpty ?? false) ? 'РїРѕРґ. ${a['entrance']}' : '',
+      (a['floor']?.toString().isNotEmpty ?? false) ? 'СЌС‚. ${a['floor']}' : '',
+      (a['apartment']?.toString().isNotEmpty ?? false) ? 'РєРІ. ${a['apartment']}' : '',
+    ].where((e) => e.isNotEmpty).join(', ');
+    return parts;
+  }
+
+  Future<void> _deleteReview(Map<String, dynamic> review) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('РЈРґР°Р»РёС‚СЊ РѕС‚Р·С‹РІ?'),
+        content: const Text('Р­С‚Рѕ РґРµР№СЃС‚РІРёРµ РЅРµР»СЊР·СЏ РѕС‚РјРµРЅРёС‚СЊ.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('РћС‚РјРµРЅР°'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text('РЈРґР°Р»РёС‚СЊ'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ApiClient.post('/api/reviews/delete', body: {
+        'review_id': review['id'],
+      });
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      SnackService.error('РћС€РёР±РєР°: $e');
+    }
+  }
+
+  String _formatBirthday(dynamic raw) {
+    if (raw == null || raw.toString().isEmpty) return 'вЂ”';
+    final s = raw.toString().trim();
+    if (RegExp(r'^\d{2}\.\d{2}\.\d{4}$').hasMatch(s)) return s;
+    final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(s);
+    if (m != null) return '${m.group(3)}.${m.group(2)}.${m.group(1)}';
+    return s;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('РСЃС‚РѕСЂРёСЏ Рё РїСЂРѕС„РёР»СЊ')),
+        body: const Center(
+            child: CircularProgressIndicator(color: Color(0xFFFF9800))),
+      );
+    }
+
+    if (_noConnection) {
+      return _offlineScreen();
+    }
+
+    if (_client == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('РСЃС‚РѕСЂРёСЏ Рё РїСЂРѕС„РёР»СЊ')),
+        body: const Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.person_off, size: 80, color: Colors.grey),
+                SizedBox(height: 16),
+                Text('Р’С‹ РЅРµ Р°РІС‚РѕСЂРёР·РѕРІР°РЅС‹',
+                    style:
+                        TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                SizedBox(height: 8),
+                Text('Р’РѕР№РґРёС‚Рµ РІ Р»РёС‡РЅС‹Р№ РєР°Р±РёРЅРµС‚, С‡С‚РѕР±С‹ РІРёРґРµС‚СЊ Р·Р°РєР°Р·С‹ Рё Р±РѕРЅСѓСЃС‹',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.grey)),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final current = _orders.where((o) {
+      final s = (o['status'] ?? '').toString();
+      return s != 'Р’С‹РїРѕР»РЅРµРЅ' && s != 'РћС‚РјРµРЅС‘РЅ' && s != 'РћС‚РјРµРЅРµРЅ';
+    }).toList();
+    final history = _orders.where((o) {
+      final s = (o['status'] ?? '').toString();
+      return s == 'Р’С‹РїРѕР»РЅРµРЅ' || s == 'РћС‚РјРµРЅС‘РЅ' || s == 'РћС‚РјРµРЅРµРЅ';
+    }).toList();
+
+    final discount = (_client!['discount'] is num)
+        ? (_client!['discount'] as num).toInt()
+        : 0;
+    final bonus = (_client!['bonus'] is num)
+        ? (_client!['bonus'] as num).toInt()
+        : 0;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('РСЃС‚РѕСЂРёСЏ Рё РїСЂРѕС„РёР»СЊ'),
+        actions: [
+          IconButton(icon: const Icon(Icons.logout), onPressed: _logout),
+        ],
+        bottom: TabBar(
+          controller: _tabController,
+          indicatorColor: Colors.black,
+          labelColor: Colors.black,
+          unselectedLabelColor: Colors.black54,
+          tabs: const [
+            Tab(text: 'Р—Р°РєР°Р·С‹'),
+            Tab(text: 'РњРѕРё РѕС‚Р·С‹РІС‹'),
+            Tab(text: 'РџСЂРѕС„РёР»СЊ'),
+          ],
+        ),
+      ),
+      body: TabBarView(
+        controller: _tabController,
+        children: [
+          // в•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђ
+          // Р’РљР›РђР”РљРђ 1: Р—РђРљРђР—Р«
+          // в•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђ
+          NoRefresh(
+            onRefresh: _load,
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                const Text('рџ•’ РўРµРєСѓС‰РёРµ Р·Р°РєР°Р·С‹',
+                    style: TextStyle(
+                        fontSize: 15, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                if (current.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Center(
+                        child: Text('РќРµС‚ Р°РєС‚РёРІРЅС‹С… Р·Р°РєР°Р·РѕРІ',
+                            style: TextStyle(color: Colors.grey))),
+                  )
+                else
+                  ...current.map((o) => _orderCard(o)),
+                const SizedBox(height: 20),
+                const Text('рџ“¦ РСЃС‚РѕСЂРёСЏ Р·Р°РєР°Р·РѕРІ',
+                    style: TextStyle(
+                        fontSize: 15, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                if (history.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Center(
+                        child: Text('РСЃС‚РѕСЂРёСЏ РїСѓСЃС‚Р°',
+                            style: TextStyle(color: Colors.grey))),
+                  )
+                else
+                  ...history.map((o) => _orderCard(o)),
+              ],
+            ),
+          ),
+
+          // в•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђ
+          // Р’РљР›РђР”РљРђ 2: РњРћР РћРўР—Р«Р’Р«
+          // в•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђ
+          NoRefresh(
+            onRefresh: _load,
+            child: _reviews.isEmpty
+                ? ListView(
+                    children: const [
+                      SizedBox(height: 100),
+                      Icon(Icons.chat_bubble_outline,
+                          size: 80, color: Colors.grey),
+                      SizedBox(height: 16),
+                      Center(
+                        child: Text('РЈ РІР°СЃ РїРѕРєР° РЅРµС‚ РѕС‚Р·С‹РІРѕРІ',
+                            style: TextStyle(
+                                fontSize: 16, fontWeight: FontWeight.w600)),
+                      ),
+                      SizedBox(height: 8),
+                      Center(
+                        child: Text(
+                            'РћСЃС‚Р°РІСЊС‚Рµ РѕС‚Р·С‹РІ РІ РёСЃС‚РѕСЂРёРё Р·Р°РєР°Р·РѕРІ',
+                            style:
+                                TextStyle(color: Colors.grey, fontSize: 13)),
+                      ),
+                    ],
+                  )
+                : ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: _reviews.map(_reviewCard).toList(),
+                  ),
+          ),
+
+          // в•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђ
+          // Р’РљР›РђР”РљРђ 3: РџР РћР¤РР›Р¬
+          // в•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђ
+          NoRefresh(
+            onRefresh: _load,
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const CircleAvatar(
+                              radius: 30,
+                              backgroundColor: Color(0xFFFF9800),
+                              child: Icon(Icons.person,
+                                  size: 36, color: Colors.white),
+                            ),
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _client!['name']?.toString() ?? 'РљР»РёРµРЅС‚',
+                                    style: const TextStyle(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.bold),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(_client!['phone']?.toString() ?? '',
+                                      style: const TextStyle(
+                                          color: Colors.grey)),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        // в­ђ Р•СЃР»Рё РґР°С‚Р° СЂРѕР¶РґРµРЅРёСЏ РЅРµ СѓРєР°Р·Р°РЅР° в­ђ
+                        if (_client!['birthday'] == null || _client!['birthday'].toString().trim().isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Text(
+                              'Р”Р°С‚Р° СЂРѕР¶РґРµРЅРёСЏ РЅРµ СѓРєР°Р·Р°РЅР°, СЃРјРµРЅРёС‚СЊ РјРѕР¶РЅРѕ С‡РµСЂРµР· РѕРїРµСЂР°С‚РѕСЂР°',
+                              style: const TextStyle(fontSize: 11, color: Colors.grey),
+                            ),
+                          ),
+                        Row(
+                          children: [
+                            const Icon(Icons.cake,
+                                size: 18, color: Color(0xFFFF9800)),
+                            const SizedBox(width: 8),
+                            const Text('Р”Р°С‚Р° СЂРѕР¶РґРµРЅРёСЏ:',
+                                style: TextStyle(
+                                    fontSize: 13, color: Colors.grey)),
+                            const SizedBox(width: 6),
+                            Text(
+                              _formatBirthday(_client!['birthday']),
+                              style: const TextStyle(
+                                  fontSize: 13, fontWeight: FontWeight.w600),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        // в­ђ РџРѕРґСЃРєР°Р·РєР° РїСЂРѕ РёСЃС‚РѕСЂРёСЋ Р±РѕРЅСѓСЃРѕРІ в­ђ
+                        SizedBox(
+                          width: double.infinity,
+                          child: Text(
+                            'Р§С‚РѕР±С‹ РїРѕСЃРјРѕС‚СЂРµС‚СЊ РёСЃС‚РѕСЂРёСЋ Р±РѕРЅСѓСЃРѕРІ вЂ” РЅР°Р¶РјРё РЅР° РёС… РєРѕР»РёС‡РµСЃС‚РІРѕ',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                fontSize: 12, color: Colors.grey),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _statCard(
+                                'Р›РёС‡РЅС‹Рµ\nР±РѕРЅСѓСЃС‹',
+                                '$bonus',
+                                onTap: _openBonusHistory,
+                              ),
+                            ),
+                            if (discount > 0) ...[
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _statCard(
+                                  'Р›РёС‡РЅР°СЏ\nСЃРєРёРґРєР°',
+                                  '$discount%',
+                                  color: const Color(0xFF27AE60),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        // в­ђ РџСЂРµРґСѓРїСЂРµР¶РґРµРЅРёРµ РїРµСЂРµРґ СѓРґР°Р»РµРЅРёРµРј в­ђ
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Text(
+                            'РџСЂРё СѓРґР°Р»РµРЅРёРё РїСЂРѕС„РёР»СЏ РІСЃРµ РІР°С€Рё РґР°РЅРЅС‹Рµ СѓРґР°Р»СЏС‚СЃСЏ Р·Р° РёСЃРєР»СЋС‡РµРЅРёРµРј РЅРѕРјРµСЂР° С‚РµР»РµС„РѕРЅР°! '
+                            'РЎРѕР·РґР°С‚СЊ РЅРѕРІС‹Р№ РїСЂРѕС„РёР»СЊ СЃ РґР°РЅРЅС‹Рј РЅРѕРјРµСЂРѕРј С‚РµР»РµС„РѕРЅР° Р±РѕР»СЊС€Рµ Р±СѓРґРµС‚ РЅРµР»СЊР·СЏ! '
+                            'РР·РјРµРЅРёС‚СЊ РґР°РЅРЅС‹Рµ СѓРґР°Р»РµРЅРЅРѕРіРѕ РїСЂРѕС„РёР»СЏ РјРѕР¶РЅРѕ С‚РѕР»СЊРєРѕ С‡РµСЂРµР· РѕРїРµСЂР°С‚РѕСЂР°!',
+                            style: const TextStyle(fontSize: 11, color: Colors.grey),
+                          ),
+                        ),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: _deleteProfile,
+                            icon: const Icon(Icons.delete_forever,
+                                color: Colors.red, size: 18),
+                            label: const Text('РЈРґР°Р»РёС‚СЊ РїСЂРѕС„РёР»СЊ',
+                                style: TextStyle(color: Colors.red)),
+                            style: OutlinedButton.styleFrom(
+                              side: const BorderSide(color: Colors.red),
+                              padding:
+                                  const EdgeInsets.symmetric(vertical: 12),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('рџЏ  РђРґСЂРµСЃР° РґРѕСЃС‚Р°РІРєРё',
+                            style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: _addAddress,
+                            icon: const Icon(Icons.add, size: 18),
+                            label: const Text('Р”РѕР±Р°РІРёС‚СЊ Р°РґСЂРµСЃ'),
+                            style: OutlinedButton.styleFrom(
+                              side: const BorderSide(color: Color(0xFFFF9800)),
+                              foregroundColor: const Color(0xFFFF9800),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        if (_addresses.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 20),
+                            child: Center(
+                              child: Text('рџ“­ РЈ РІР°СЃ РїРѕРєР° РЅРµС‚ Р°РґСЂРµСЃРѕРІ',
+                                  style: TextStyle(
+                                      color: Colors.grey, fontSize: 13)),
+                            ),
+                          )
+                        else
+                          ..._addresses.map(_addressCard),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _addressCard(Map<String, dynamic> a) {
+    final isDefault = a['is_default'] == 1;
+    final isEditable = a['is_editable'] != false;
+    final isDeletable = a['is_deletable'] != false;
+    final label = (a['label'] ?? '').toString();
+    final line = _addressLine(a);
+
+    // в­ђ РќРµ СЂРёСЃСѓРµРј РїСѓСЃС‚РѕР№ Р°РґСЂРµСЃ (РµСЃР»Рё РѕСЃРЅРѕРІРЅРѕР№ РЅРµ Р·Р°РґР°РЅ) в­ђ
+    if (line.trim().isEmpty) return const SizedBox.shrink();
+
+    final card = Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8F9FA),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.black87, width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (label.isNotEmpty) ...[
+            Text(label,
+                style: const TextStyle(
+                    fontWeight: FontWeight.bold, fontSize: 13)),
+            const SizedBox(height: 4),
+          ],
+          Text(line,
+              style: const TextStyle(fontSize: 13, color: Color(0xFF2C3E50))),
+          if ((a['address_comment'] ?? '').toString().isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('рџ’¬ ${a['address_comment']}',
+                  style: const TextStyle(fontSize: 12, color: Colors.grey)),
+            ),
+          if (isEditable || isDeletable) ...[
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (isEditable)
+                  TextButton.icon(
+                    onPressed: () => _editAddress(a),
+                    icon: const Icon(Icons.edit, size: 16),
+                    label: const Text('РР·РјРµРЅРёС‚СЊ',
+                        style: TextStyle(fontSize: 12)),
+                    style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8)),
+                  ),
+                if (isDeletable)
+                  TextButton.icon(
+                    onPressed: () => _deleteAddress(a),
+                    icon: const Icon(Icons.delete, size: 16, color: Colors.red),
+                    label: const Text('РЈРґР°Р»РёС‚СЊ',
+                        style: TextStyle(fontSize: 12, color: Colors.red)),
+                    style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8)),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+
+    // в­ђ Р•СЃР»Рё РѕСЃРЅРѕРІРЅРѕР№ вЂ” РїСЂРµРґСѓРїСЂРµР¶РґРµРЅРёРµ РЅР°Рґ РєР°СЂС‚РѕС‡РєРѕР№ в­ђ
+    if (isDefault) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(bottom: 6),
+            child: Text(
+              'Р­С‚РѕС‚ Р°РґСЂРµСЃ СѓРєР°Р·Р°РЅ РєР°Рє РѕСЃРЅРѕРІРЅРѕР№. РР·РјРµРЅРёС‚СЊ РµРіРѕ РјРѕР¶РЅРѕ С‚РѕР»СЊРєРѕ С‡РµСЂРµР· РѕРїРµСЂР°С‚РѕСЂР°!',
+              style: TextStyle(fontSize: 11, color: Colors.grey),
+            ),
+          ),
+          card,
+        ],
+      );
+    }
+    return card;
+  }
+  void _openPhoto(String currentPhoto, List<String> allPhotos) {
+    final currentIndex = allPhotos.indexOf(currentPhoto);
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PhotoViewer(
+          photos: allPhotos
+              .map((p) => '${AppConfig.apiHost}/api/review-photo/$p')
+              .toList(),
+          initialIndex: currentIndex >= 0 ? currentIndex : 0,
+        ),
+      ),
+    );
+  }
+
+  Widget _reviewCard(Map<String, dynamic> rv) {
+    final status = (rv['status'] ?? 'pending').toString();
+    final statusText = {
+          'pending': 'вЏі РќР° РјРѕРґРµСЂР°С†РёРё',
+          'published': 'вњ… РћРїСѓР±Р»РёРєРѕРІР°РЅ',
+          'rejected': 'вќЊ РћС‚РєР»РѕРЅС‘РЅ',
+        }[status] ??
+        status;
+    final statusColor = {
+          'pending': Colors.orange,
+          'published': Colors.green,
+          'rejected': Colors.red,
+        }[status] ??
+        Colors.grey;
+
+    final rating = (rv['rating'] is num) ? (rv['rating'] as num).toInt() : 0;
+    final stars = 'в…' * rating + 'в†' * (5 - rating);
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Р—Р°РєР°Р· в„–${rv['order_number'] ?? 'вЂ”'}',
+                    style: const TextStyle(
+                        fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: statusColor.withOpacity(0.15),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(statusText,
+                      style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: statusColor)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Text(stars,
+                    style: const TextStyle(
+                        color: Color(0xFFFF9800), fontSize: 16)),
+                const SizedBox(width: 8),
+                Text(_formatDate(rv['created_at']),
+                    style:
+                        const TextStyle(fontSize: 11, color: Colors.grey)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text((rv['text'] ?? '').toString(),
+                style: const TextStyle(fontSize: 13, height: 1.5)),
+            // в­ђ Р¤РѕС‚Рѕ РѕС‚Р·С‹РІР° в­ђ
+            if ((rv['photos'] is List) && (rv['photos'] as List).isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: (rv['photos'] as List)
+                    .whereType<String>()
+                    .map((p) {
+                  final url = '${AppConfig.apiHost}/api/review-photo/$p';
+                  return GestureDetector(
+                    onTap: () => _openPhoto(p, (rv['photos'] as List).whereType<String>().toList()),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: SizedBox(
+                        width: 70,
+                        height: 70,
+                        child: ProductImage(
+                          url: url,
+                          cacheKey: p,
+                          fit: BoxFit.cover,
+                          memCacheWidth: 200,
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+            if ((rv['moderation_comment'] ?? '').toString().isNotEmpty &&
+                status == 'rejected')
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.red.shade50,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text('РџСЂРёС‡РёРЅР°: ${rv['moderation_comment']}',
+                      style: TextStyle(
+                          fontSize: 12, color: Colors.red.shade900)),
+                ),
+              ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () => _deleteReview(rv),
+                icon: const Icon(Icons.delete, size: 16, color: Colors.red),
+                label: const Text('РЈРґР°Р»РёС‚СЊ',
+                    style: TextStyle(color: Colors.red, fontSize: 12)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _statCard(
+    String label,
+    String value, {
+    VoidCallback? onTap,
+    Color color = const Color(0xFFFF9800),
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.1),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.black87, width: 1),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(value,
+                style: TextStyle(
+                    fontSize: 22, fontWeight: FontWeight.bold, color: color)),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  fontSize: 12, color: Colors.grey, height: 1.2),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Color _statusColor(String status) {
+    switch (status) {
+      case 'РќРѕРІС‹Р№':
+        return Colors.red;
+      case 'РќР° РєСѓС…РЅРµ':
+        return Colors.blue;
+      case 'Р“РѕС‚РѕРІ':
+      case 'РџРѕС‡С‚Рё РіРѕС‚РѕРІ':
+        return Colors.green;
+      case 'Р’ РїСѓС‚Рё':
+        return Colors.orange;
+      case 'РЎР°РјРѕРІС‹РІРѕР·':
+        return Colors.purple;
+      case 'Р’С‹РїРѕР»РЅРµРЅ':
+        return Colors.grey;
+      case 'РћС‚РјРµРЅС‘РЅ':
+      case 'РћС‚РјРµРЅРµРЅ':
+        return Colors.black87;
+      default:
+        return Colors.red;
+    }
+  }
+
+  Widget _orderCard(Map<String, dynamic> order) {
+    final status = (order['status'] ?? 'РќРѕРІС‹Р№').toString();
+    final displayStatus = status == 'Р“РѕС‚РѕРІ' ? 'РџРѕС‡С‚Рё РіРѕС‚РѕРІ' : status;
+    final statusColor = _statusColor(displayStatus);
+    final products = (order['products'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+
+    final promoRub = (order['promotion_discount_rub'] is num)
+        ? (order['promotion_discount_rub'] as num).toDouble()
+        : ((order['promotion_discount'] is num)
+            ? (order['promotion_discount'] as num).toDouble()
+            : 0.0);
+    final promoName = (order['promotion_name'] ?? '').toString();
+    final couponRub = (order['coupon_used_rub'] is num)
+        ? (order['coupon_used_rub'] as num).toDouble()
+        : ((order['coupon_used'] is num)
+            ? (order['coupon_used'] as num).toDouble()
+            : 0.0);
+    final couponCode = (order['coupon_code'] ?? '').toString();
+    final bonusRub = (order['bonus_used_rub'] is num)
+        ? (order['bonus_used_rub'] as num).toDouble()
+        : ((order['bonus_used'] is num)
+            ? (order['bonus_used'] as num).toDouble()
+            : 0.0);
+    final personalRub = (order['personal_discount_rub'] is num)
+        ? (order['personal_discount_rub'] as num).toDouble()
+        : 0.0;
+    final personalPct = (order['personal_discount_percent'] is num)
+        ? (order['personal_discount_percent'] as num).toDouble()
+        : 0.0;
+    final additionalRub = (order['additional_discount_rub'] is num)
+        ? (order['additional_discount_rub'] as num).toDouble()
+        : 0.0;
+    final bonusAccrued = (order['bonus_accrued'] is num)
+        ? (order['bonus_accrued'] as num).toInt()
+        : 0;
+    final giftProductId = (order['gift_product_id'] is num)
+        ? (order['gift_product_id'] as num).toInt()
+        : null;
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Р—Р°РєР°Р· в„–${order['order_number'] ?? order['id']}',
+                          style: const TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 14)),
+                      const SizedBox(height: 2),
+                      Text(_formatDate(order['created_at']),
+                          style: const TextStyle(
+                              fontSize: 11, color: Colors.grey)),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: statusColor.withOpacity(0.15),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(displayStatus,
+                      style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: statusColor)),
+                ),
+              ],
+            ),
+            if ((order['city_name'] ?? '').toString().isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text('рџЏ™ ${order['city_name']}',
+                    style: const TextStyle(fontSize: 11, color: Colors.grey)),
+              ),
+            if ((order['address'] ?? '').toString().isNotEmpty &&
+                order['delivery_type'] == 'delivery')
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text('рџ“Ќ ${order['address']}',
+                    style: const TextStyle(fontSize: 11, color: Colors.grey)),
+              ),
+            const SizedBox(height: 8),
+            if (products.isNotEmpty) ...[
+              const Divider(height: 1),
+              const SizedBox(height: 6),
+              ...products.map((p) {
+                final name = (p['name'] ?? '').toString();
+                final isGift = giftProductId != null &&
+                    (p['id'] is num) &&
+                    (p['id'] as num).toInt() == giftProductId;
+                final displayName = isGift ? 'рџЋЃ $name' : name;
+                final price =
+                    (p['price'] is num) ? (p['price'] as num).toDouble() : 0.0;
+                final qty =
+                    (p['quantity'] is num) ? (p['quantity'] as num).toInt() : 1;
+                final total = price * qty;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  child: Row(
+                    children: [
+                      Expanded(
+                          child: Text(displayName,
+                              style: const TextStyle(fontSize: 12))),
+                      Text('${price.toStringAsFixed(0)} Г— $qty',
+                          style: const TextStyle(
+                              fontSize: 11, color: Colors.grey)),
+                      const SizedBox(width: 8),
+                      Text('${total.toStringAsFixed(0)} в‚Ѕ',
+                          style: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w600)),
+                    ],
+                  ),
+                );
+              }).toList(),
+            ] else
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 6),
+                child: Text('РЎРѕСЃС‚Р°РІ РЅРµ СѓРєР°Р·Р°РЅ',
+                    style: TextStyle(fontSize: 11, color: Colors.grey)),
+              ),
+            if (promoRub > 0 ||
+                couponRub > 0 ||
+                bonusRub > 0 ||
+                personalRub > 0 ||
+                additionalRub > 0)
+              Container(
+                margin: const EdgeInsets.only(top: 6),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.green.shade50,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (promoRub > 0)
+                      Text(
+                          'рџЋЃ РђРєС†РёСЏ${promoName.isNotEmpty ? ' В«$promoNameВ»' : ''}: в€’${promoRub.toStringAsFixed(0)} в‚Ѕ',
+                          style: const TextStyle(
+                              fontSize: 11, color: Colors.green)),
+                    if (couponRub > 0)
+                      Text('рџЋџ РљСѓРїРѕРЅ${couponCode.isNotEmpty ? ' $couponCode' : ''}: в€’${couponRub.toStringAsFixed(0)} в‚Ѕ',
+                          style: const TextStyle(
+                              fontSize: 11, color: Colors.green)),
+                    if (bonusRub > 0)
+                      Text('рџ’° Р‘РѕРЅСѓСЃС‹: в€’${bonusRub.toStringAsFixed(0)} в‚Ѕ',
+                          style: const TextStyle(
+                              fontSize: 11, color: Colors.green)),
+                    if (personalRub > 0)
+                      Text(
+                          'рџ‘¤ Р›РёС‡РЅР°СЏ СЃРєРёРґРєР°${personalPct > 0 ? ' (${personalPct.toStringAsFixed(0)}%)' : ''}: в€’${personalRub.toStringAsFixed(0)} в‚Ѕ',
+                          style: const TextStyle(
+                              fontSize: 11, color: Colors.green)),
+                    if (additionalRub > 0)
+                      Text('вњЏпёЏ Р СѓС‡РЅР°СЏ СЃРєРёРґРєР°: в€’${additionalRub.toStringAsFixed(0)} в‚Ѕ',
+                          style: const TextStyle(
+                              fontSize: 11, color: Colors.green)),
+                  ],
+                ),
+              ),
+            if (bonusAccrued > 0)
+              Container(
+                margin: const EdgeInsets.only(top: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.amber.shade50,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text('рџЋЃ РќР°С‡РёСЃР»РµРЅРѕ Р±РѕРЅСѓСЃРѕРІ: +$bonusAccrued',
+                    style: const TextStyle(
+                        fontSize: 11, color: Color(0xFF856404))),
+              ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                const Text('РС‚РѕРіРѕ:', style: TextStyle(fontSize: 13)),
+                const Spacer(),
+                Text(
+                  '${(order['total_amount'] is num) ? (order['total_amount'] as num).toStringAsFixed(2) : "0.00"} в‚Ѕ',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 15,
+                      color: Color(0xFFFF9800)),
+                ),
+              ],
+            ),
+            if (status == 'Р’С‹РїРѕР»РЅРµРЅ' ||
+                status == 'РћС‚РјРµРЅС‘РЅ' ||
+                status == 'РћС‚РјРµРЅРµРЅ') ...[
+              const SizedBox(height: 8),
+              const Divider(height: 1),
+              const SizedBox(height: 6),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton.icon(
+                    onPressed: () {
+                      final oid = order['id'] is int
+                          ? order['id'] as int
+                          : int.tryParse(
+                                  order['id']?.toString() ?? '') ??
+                              0;
+                      _repeatOrder(oid);
+                    },
+                    icon: const Icon(Icons.refresh, size: 16),
+                    label: const Text('РџРѕРІС‚РѕСЂРёС‚СЊ',
+                        style: TextStyle(fontSize: 12)),
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xFF3498DB),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  if (order['has_review'] == true)
+                    TextButton.icon(
+                      onPressed: null,
+                      icon: const Icon(Icons.check_circle,
+                          size: 16, color: Colors.grey),
+                      label: const Text('РћС‚Р·С‹РІ РѕСЃС‚Р°РІР»РµРЅ',
+                          style: TextStyle(
+                              fontSize: 12, color: Colors.grey)),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                    )
+                  else
+                    TextButton.icon(
+                      onPressed: () => _openReviewForm(order),
+                      icon: const Icon(Icons.rate_review,
+                          size: 16, color: Color(0xFF27AE60)),
+                      label: const Text('РћСЃС‚Р°РІРёС‚СЊ РѕС‚Р·С‹РІ',
+                          style: TextStyle(
+                              fontSize: 12, color: Color(0xFF27AE60))),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _formatDate(dynamic raw) {
+    if (raw == null) return '';
+    try {
+      final d = DateTime.parse(raw.toString().replaceAll(' ', 'T'));
+      return '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}.${d.year} '
+          '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    } catch (_) {
+      return raw.toString();
+    }
+  }
+
+  // в­ђ Р­РєСЂР°РЅ "РќРµС‚ СЃРѕРµРґРёРЅРµРЅРёСЏ" (РєР°Рє РЅР° SplashScreen) в­ђ
+  Widget _offlineScreen() {
+    return Scaffold(
+      backgroundColor: const Color(0xFFFF9800),
+      body: SafeArea(
+        child: FutureBuilder<Map<String, String>>(
+          future: _loadCachedPhones(),
+          builder: (context, snapshot) {
+            final cachedPhones = snapshot.data ?? {};
+            return SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.wifi_off_rounded, size: 80, color: Colors.white),
+                  const SizedBox(height: 20),
+                  const Text(
+                    'РќРµС‚ СЃРѕРµРґРёРЅРµРЅРёСЏ СЃ РёРЅС‚РµСЂРЅРµС‚РѕРј!',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.white),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'РџСЂРѕРІРµСЂСЊС‚Рµ СЃРѕРµРґРёРЅРµРЅРёРµ Рё РїРѕРІС‚РѕСЂРёС‚Рµ РїРѕРїС‹С‚РєСѓ!',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 15, color: Colors.white70, height: 1.4),
+                  ),
+                  const SizedBox(height: 32),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: FilledButton.icon(
+                      onPressed: () async {
+                        setState(() => _loading = true);
+                        await _load();
+                      },
+                      icon: const Icon(Icons.refresh_rounded, size: 20),
+                      label: const Text('РџРѕРІС‚РѕСЂРёС‚СЊ', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: const Color(0xFFFF9800),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                    ),
+                  ),
+                  if (cachedPhones.isNotEmpty) ...[
+                    const SizedBox(height: 24),
+                    const Text(
+                      'РџРѕР·РІРѕРЅРёС‚СЊ Рё СЃРґРµР»Р°С‚СЊ Р·Р°РєР°Р·',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 14, color: Colors.white70, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 8),
+                    ...cachedPhones.entries.map((e) {
+                      final tel = e.value.replaceAll(RegExp(r'[^\d+]'), '');
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: SizedBox(
+                          width: double.infinity,
+                          height: 52,
+                          child: OutlinedButton(
+                            onPressed: () async {
+                              final uri = Uri.parse('tel:$tel');
+                              await launchUrl(uri);
+                            },
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.black,
+                              backgroundColor: Colors.white,
+                              side: const BorderSide(color: Colors.black, width: 2),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                const Icon(Icons.phone_rounded, size: 20, color: Colors.black),
+                                const SizedBox(width: 8),
+                                Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(e.value, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: Colors.black)),
+                                    Text(e.key, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.black)),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ],
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<Map<String, String>> _loadCachedPhones() async {
+    final prefs = await SharedPreferences.getInstance();
+    final Map<String, String> result = {};
+    for (final city in APP_CITIES) {
+      final p = prefs.getString('phone_${city.apiUrl}');
+      if (p != null && p.isNotEmpty) {
+        result[city.name] = p;
+      }
+    }
+    return result;
+  }
+}
+
+class _AddressModal extends StatefulWidget {
+  final Map<String, dynamic>? initial;
+  const _AddressModal({this.initial});
+
+  @override
+  State<_AddressModal> createState() => _AddressModalState();
+}
+
+class _AddressModalState extends State<_AddressModal> {
+  late final TextEditingController _labelCtrl;
+  late final TextEditingController _houseCtrl;
+  late final TextEditingController _entranceCtrl;
+  late final TextEditingController _floorCtrl;
+  late final TextEditingController _apartmentCtrl;
+  late final TextEditingController _commentCtrl;
+  
+  String? _selectedStreet;
+  List<String> _streets = [];
+  bool _loadingStreets = true;
+
+  @override
+  void initState() {
+    super.initState();
+    final i = widget.initial ?? {};
+    _labelCtrl = TextEditingController(text: i['label']?.toString() ?? '');
+    _houseCtrl = TextEditingController(text: i['house']?.toString() ?? '');
+    _entranceCtrl = TextEditingController(text: i['entrance']?.toString() ?? '');
+    _floorCtrl = TextEditingController(text: i['floor']?.toString() ?? '');
+    _apartmentCtrl = TextEditingController(text: i['apartment']?.toString() ?? '');
+    _commentCtrl = TextEditingController(text: i['address_comment']?.toString() ?? '');
+    
+    _selectedStreet = i['street']?.toString();
+    _loadStreets();
+  }
+
+  Future<void> _loadStreets() async {
+    try {
+      final list = await StreetService.instance.ensureLoaded();
+      if (!mounted) return;
+      setState(() {
+        _streets = list;
+        _loadingStreets = false;
+      });
+      debugPrint('AddressModal: ${list.length} СѓР»РёС† Р·Р°РіСЂСѓР¶РµРЅРѕ РґР»СЏ ${AppConfig.apiHost}');
+    } catch (e) {
+      debugPrint('Error loading streets: $e');
+      if (!mounted) return;
+      setState(() => _loadingStreets = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _labelCtrl.dispose();
+    _houseCtrl.dispose();
+    _entranceCtrl.dispose();
+    _floorCtrl.dispose();
+    _apartmentCtrl.dispose();
+    _commentCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (_selectedStreet == null || _selectedStreet!.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Р’С‹Р±РµСЂРёС‚Рµ СѓР»РёС†Сѓ'), backgroundColor: Colors.red));
+      return;
+    }
+    if (_houseCtrl.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Р’РІРµРґРёС‚Рµ РґРѕРј'), backgroundColor: Colors.red));
+      return;
+    }
+    if (_apartmentCtrl.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Р’РІРµРґРёС‚Рµ РєРІР°СЂС‚РёСЂСѓ'), backgroundColor: Colors.red));
+      return;
+    }
+    
+    Navigator.pop(context, {
+      'label': _labelCtrl.text.trim(),
+      'street': _selectedStreet,
+      'house': _houseCtrl.text.trim(),
+      'entrance': _entranceCtrl.text.trim(),
+      'floor': _floorCtrl.text.trim(),
+      'apartment': _apartmentCtrl.text.trim(),
+      'address_comment': _commentCtrl.text.trim(),
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      child: Container(
+        constraints: BoxConstraints(maxWidth: 400, maxHeight: MediaQuery.of(context).size.height * 0.85),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Р—Р°РіРѕР»РѕРІРѕРє
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+              decoration: const BoxDecoration(color: Color(0xFFFF9800)),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.initial != null ? 'Р РµРґР°РєС‚РёСЂРѕРІР°С‚СЊ Р°РґСЂРµСЃ' : 'Р”РѕР±Р°РІРёС‚СЊ Р°РґСЂРµСЃ',
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.black),
+                    ),
+                  ),
+                  IconButton(
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                    icon: const Icon(Icons.close, color: Colors.black, size: 20),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+            ),
+            
+            // РџРѕР»СЏ
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      controller: _labelCtrl,
+                      decoration: const InputDecoration(labelText: 'РќР°Р·РІР°РЅРёРµ (РЅРµРѕР±СЏР·Р°С‚РµР»СЊРЅРѕ)', hintText: 'Р”РѕРј, Р Р°Р±РѕС‚Р°', border: OutlineInputBorder(), isDense: true),
+                    ),
+                    const SizedBox(height: 12),
+                    
+                    if (_loadingStreets)
+                      const Center(child: CircularProgressIndicator())
+                    else
+                      DropdownButtonFormField<String>(
+                        value: _selectedStreet,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'РЈР»РёС†Р° *', border: OutlineInputBorder(), isDense: true),
+                        items: _streets.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+                        onChanged: (v) => setState(() => _selectedStreet = v),
+                      ),
+                    const SizedBox(height: 12),
+                    
+                    Row(
+                      children: [
+                        Expanded(child: TextField(controller: _houseCtrl, decoration: const InputDecoration(labelText: 'Р”РѕРј *', border: OutlineInputBorder(), isDense: true))),
+                        const SizedBox(width: 8),
+                        Expanded(child: TextField(controller: _entranceCtrl, decoration: const InputDecoration(labelText: 'РџРѕРґСЉРµР·Рґ', border: OutlineInputBorder(), isDense: true))),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    
+                    Row(
+                      children: [
+                        Expanded(child: TextField(controller: _floorCtrl, decoration: const InputDecoration(labelText: 'Р­С‚Р°Р¶', border: OutlineInputBorder(), isDense: true))),
+                        const SizedBox(width: 8),
+                        Expanded(child: TextField(controller: _apartmentCtrl, decoration: const InputDecoration(labelText: 'РљРІР°СЂС‚РёСЂР° *', border: OutlineInputBorder(), isDense: true))),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    
+                    TextField(
+                      controller: _commentCtrl,
+                      decoration: const InputDecoration(labelText: 'РљРѕРјРјРµРЅС‚Р°СЂРёР№ (РґРѕРјРѕС„РѕРЅ)', border: OutlineInputBorder(), isDense: true),
+                    ),
+                    const SizedBox(height: 16),
+                    
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: _submit,
+                        style: FilledButton.styleFrom(backgroundColor: const Color(0xFFFF9800), padding: const EdgeInsets.symmetric(vertical: 14)),
+                        child: const Text('РЎРѕС…СЂР°РЅРёС‚СЊ', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+class _LoggedOutScreen extends StatelessWidget {
+  const _LoggedOutScreen();
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Bento')),
+      body: const Center(child: Text('Р’С‹ РІС‹С€Р»Рё')),
+    );
+  }
+}
+
+########## END lib\screens\profile\profile_screen.dart ##########
+
+########## lib\screens\main_shell.dart  (193 строк) ##########
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../services/cart_service.dart';
+import '../services/city_service.dart';
+import 'catalog/catalog_screen.dart';
+import 'cart/cart_screen.dart';
+import 'reviews/reviews_screen.dart';
+import 'about/about_screen.dart';
+import 'profile/profile_screen.dart';
+
+class MainShell extends StatefulWidget {
+  const MainShell({super.key});
+
+  @override
+  State<MainShell> createState() => _MainShellState();
+}
+
+class _MainShellState extends State<MainShell> {
+  int? _lastCityId;
+  int _index = 2;  // СЃС‚Р°СЂС‚: РњРµРЅСЋ Рё Р°РєС†РёРё
+  int _profileTabIndex = 0;  // 0 вЂ” Р—Р°РєР°Р·С‹, 1 вЂ” РњРѕРё РѕС‚Р·С‹РІС‹, 2 вЂ” РџСЂРѕС„РёР»СЊ
+
+  late final List<Widget> _mainScreens = [
+    AboutScreen(),
+    ReviewsScreen(
+      onOpenProfile: () => setState(() {
+        _profileTabIndex = 0;
+        _index = 4;
+      }),
+    ),
+    CatalogScreen(),
+    CartScreen(),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final cart = context.watch<CartService>();
+    final city = context.watch<CityService>();
+
+    if (_lastCityId != null && _lastCityId != city.currentCityId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _index = 2);
+      });
+    }
+    _lastCityId = city.currentCityId;
+
+    return Scaffold(
+      body: _buildBody(),
+      bottomNavigationBar: Container(
+        decoration: const BoxDecoration(
+          color: Color(0xFFE8E8E8),
+          border: Border(
+            top: BorderSide(color: Color(0xFFD0D0D0), width: 1),
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              _NavItem(
+                icon: Icons.local_shipping_outlined,
+                label1: 'Р’РѕР·РІСЂР°С‚',
+                label2: 'Рё РґРѕСЃС‚Р°РІРєР°',
+                selected: _index == 0,
+                onTap: () => setState(() => _index = 0),
+              ),
+              _NavItem(
+                icon: Icons.rate_review_outlined,
+                label1: 'РћС‚Р·С‹РІС‹',
+                label2: 'Рё РѕС†РµРЅРєРё',
+                selected: _index == 1,
+                onTap: () => setState(() => _index = 1),
+              ),
+              _NavItem(
+                icon: Icons.restaurant_menu,
+                label1: 'РњРµРЅСЋ',
+                label2: 'Рё Р°РєС†РёРё',
+                selected: _index == 2,
+                onTap: () => setState(() => _index = 2),
+              ),
+              _NavItem(
+                icon: Icons.shopping_cart_outlined,
+                label1: 'РћС„РѕСЂРјР»РµРЅРёРµ',
+                label2: 'Р·Р°РєР°Р·Р°',
+                selected: _index == 3,
+                onTap: () => setState(() => _index = 3),
+                badgeCount: cart.totalCount,
+              ),
+              _NavItem(
+                icon: Icons.person_outline,
+                label1: 'РСЃС‚РѕСЂРёСЏ',
+                label2: 'Рё РїСЂРѕС„РёР»СЊ',
+                selected: _index == 4,
+                onTap: () => setState(() {
+                  _profileTabIndex = 0;
+                  _index = 4;
+                }),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_index == 4) {
+      return ProfileScreen(
+        key: ValueKey('profile_' + _profileTabIndex.toString()),
+        initialTabIndex: _profileTabIndex,
+      );
+    }
+    return IndexedStack(
+      index: _index.clamp(0, 3),
+      children: _mainScreens,
+    );
+  }
+}
+
+class _NavItem extends StatelessWidget {
+  final IconData icon;
+  final String label1;
+  final String label2;
+  final bool selected;
+  final VoidCallback onTap;
+  final int badgeCount;
+
+  const _NavItem({
+    required this.icon,
+    required this.label1,
+    required this.label2,
+    required this.selected,
+    required this.onTap,
+    this.badgeCount = 0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = selected ? const Color(0xFFFF9800) : const Color(0xFF666666);
+
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Icon(icon, size: 26, color: color),
+                  if (badgeCount > 0)
+                    Positioned(
+                      right: -8,
+                      top: -4,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE74C3C),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        constraints: const BoxConstraints(minWidth: 16),
+                        child: Text(
+                          badgeCount > 99 ? '99+' : badgeCount.toString(),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 9,
+                            fontWeight: FontWeight.bold,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 3),
+              Text(
+                label1,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+                  color: color,
+                  height: 1.0,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              Text(
+                label2,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+                  color: color,
+                  height: 1.0,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+########## END lib\screens\main_shell.dart ##########
+
+########## lib\main.dart  (187 строк) ##########
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import 'config.dart';
+import 'screens/splash_screen.dart';
+import 'services/auth_state.dart';
+import 'services/snack_service.dart';
+import 'services/ws_service.dart';
+import 'services/cart_service.dart';
+import 'services/city_service.dart';
+import 'services/catalog_service.dart';
+import 'services/checkout_state.dart';
+import 'services/site_status_service.dart';
+import 'services/street_service.dart';
+import 'services/photo_cache_service.dart';
+import 'services/local_notif_service.dart';
+
+// в­ђ Р“Р»РѕР±Р°Р»СЊРЅС‹Рµ СЃСЃС‹Р»РєРё РґР»СЏ WS-РїРѕРґРїРёСЃРєРё в­ђ
+AuthState? _authStateRef;
+SiteStatusService? _siteStatusRef;
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  debugPrint('=== MAIN START ===');
+
+  await AppConfig.loadSavedCity();
+  debugPrint('=== MAIN: city loaded, host=${AppConfig.apiHost} ===');
+
+  await CartService.instance.load();
+
+  // в­ђ РЈР»РёС†С‹: РјРіРЅРѕРІРµРЅРЅРѕ РёР· РєСЌС€Р° + С„РѕРЅРѕРІРѕРµ РѕР±РЅРѕРІР»РµРЅРёРµ в­ђ
+  await StreetService.instance.loadSaved();
+  StreetService.instance.refresh();
+
+  // в­ђ Р¤РѕС‚Рѕ в­ђ
+  await PhotoCacheService.instance.init();
+
+  // в­ђ РЈРІРµРґРѕРјР»РµРЅРёСЏ в­ђ
+  await LocalNotifService.init();
+
+  // в­ђ РЎРµСЂРІРёСЃС‹ СЃРѕР·РґР°С‘Рј Р”Рћ runApp, С‡С‚РѕР±С‹ РёРјРµС‚СЊ Рє РЅРёРј РґРѕСЃС‚СѓРї РІ РєРѕР»Р±СЌРєРµ СЃРјРµРЅС‹ РіРѕСЂРѕРґР° в­ђ
+  final siteStatus = SiteStatusService();
+  _siteStatusRef = siteStatus;
+  final authState = AuthState();
+  _authStateRef = authState;
+  final checkoutState = CheckoutState();
+
+  // в­ђ РљРћР›Р‘Р­Рљ РЎРњР•РќР« Р“РћР РћР”Рђ в­ђ
+  CityService.addOnCityChanged(() async {
+    debugPrint('=== [city changed] reload dependent services ===');
+
+    try {
+      await siteStatus.load();
+      debugPrint('[city changed] SiteStatus reloaded');
+    } catch (e) {
+      debugPrint('[city changed] SiteStatus error: $e');
+    }
+
+    try {
+      WsService.instance.reconnect();
+      debugPrint('[city changed] WS reconnected');
+    } catch (e) {
+      debugPrint('[city changed] WS error: $e');
+    }
+
+    try {
+      CatalogService.instance.refreshFromServer();
+      debugPrint('[city changed] Catalog reloaded');
+    } catch (e) {
+      debugPrint('[city changed] Catalog error: $e');
+    }
+
+    try {
+      StreetService.instance.refresh();
+    } catch (_) {}
+
+    try {
+      await authState.onCityChanged();
+      debugPrint('[city changed] Auth refreshed');
+    } catch (e) {
+      debugPrint('[city changed] Auth error: $e');
+    }
+
+    try {
+      await checkoutState.resetForNewCity(
+        AppConfig.getCurrentCity()?.name ?? '',
+      );
+      await checkoutState.init();
+      debugPrint('[city changed] CheckoutState reset+init done');
+    } catch (e) {
+      debugPrint('[city changed] CheckoutState error: $e');
+    }
+  });
+
+  // в­ђ Р“Р›РћР‘РђР›Р¬РќРђРЇ РїРѕРґРїРёСЃРєР° РЅР° db_update (real-time) в­ђ
+  WsService.instance.events.listen((event) {
+    final table = event['table']?.toString() ?? '';
+    debugPrint('WS global: $table ${event['operation']}');
+
+    if (table == 'site_settings' ||
+        table == 'delivery_zones' ||
+        table == 'zone_streets' ||
+        table == 'zone_cities' ||
+        table == 'cities' ||
+        table == 'city_streets' ||
+        table == 'app_settings') {
+      try { _siteStatusRef?.load(); } catch (_) {}
+      if (table == 'city_streets') {
+        try { StreetService.instance.refresh(); } catch (_) {}
+      }
+    }
+
+    if (table == 'products' ||
+        table == 'categories' ||
+        table == 'banners' ||
+        table == 'stop_list_products' ||
+        table == 'stop_list_categories' ||
+        table == 'product_photos' ||
+        table == 'modifiers' ||
+        table == 'modifier_groups' ||
+        table == 'product_modifier_groups' ||
+        table == 'labels' ||
+        table == 'product_labels' ||
+        table == 'catalog_reloaded') {
+      try { CatalogService.instance.refreshFromServer(); } catch (_) {}
+    }
+
+    if (table == 'clients') {
+      try { _authStateRef?.refresh(); } catch (_) {}
+    }
+  });
+
+  // в­ђ РЎС‚Р°СЂС‚РѕРІС‹Рµ Р·Р°РіСЂСѓР·РєРё в­ђ
+  WsService.instance.connect();
+  siteStatus.load();
+  authState.load();
+  siteStatus.loadAllCitiesPhones();
+
+  runApp(
+    RestartWidget(
+      child: MultiProvider(
+        providers: [
+          ChangeNotifierProvider.value(value: CartService.instance),
+          ChangeNotifierProvider.value(value: CatalogService.instance),
+          ChangeNotifierProvider.value(value: checkoutState),
+          ChangeNotifierProvider.value(value: siteStatus),
+          ChangeNotifierProvider.value(value: authState),
+          ChangeNotifierProvider(create: (_) => CityService()..loadSaved()),
+        ],
+        child: const BentoApp(),
+      ),
+    ),
+  );
+  debugPrint('=== MAIN: runApp done ===');
+}
+
+/// в­ђ РћР±С‘СЂС‚РєР° РґР»СЏ РїРµСЂРµР·Р°РїСѓСЃРєР° РІСЃРµРіРѕ РїСЂРёР»РѕР¶РµРЅРёСЏ.
+class RestartWidget extends StatefulWidget {
+  final Widget child;
+  const RestartWidget({super.key, required this.child});
+
+  static void restart(BuildContext context) {
+    final st = context.findAncestorStateOfType<_RestartWidgetState>();
+    debugPrint('[RestartWidget] restart(): state=${st != null}');
+    st?.restartApp();
+  }
+
+  @override
+  State<RestartWidget> createState() => _RestartWidgetState();
+}
+
+class _RestartWidgetState extends State<RestartWidget> {
+  Key _key = UniqueKey();
+
+  void restartApp() {
+    debugPrint('[RestartWidget] restartApp(): new key');
+    setState(() {
+      _key = UniqueKey();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return KeyedSubtree(key: _key, child: widget.child);
+  }
+}
+
+class BentoApp extends StatelessWidget {
+  const BentoApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      navigatorKey: SnackService.navigatorKey,
+      title: 'Bento',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFFF9800)),
+        useMaterial3: true,
+        cardTheme: CardTheme(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: const BorderSide(color: Colors.black87, width: 1),
+          ),
+        ),
+        scaffoldBackgroundColor: const Color(0xFFF5F5F5),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFFFF9800),
+          foregroundColor: Colors.black,
+          elevation: 0,
+          centerTitle: true,
+        ),
+      ),
+      home: const SplashScreen(),
+    );
+  }
+}
+########## END lib\main.dart ##########
+

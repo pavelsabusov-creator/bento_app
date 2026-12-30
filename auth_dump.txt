@@ -1,0 +1,1057 @@
+﻿
+
+
+========== lib\services\auth_service.dart ==========
+import 'package:flutter/foundation.dart';
+import '../api/api_client.dart';
+import '../config.dart';
+
+class AuthService {
+  /// Отправить SMS-код (как сайт).
+  static Future<Map<String, dynamic>> sendCode(String phone) async {
+    final data = await ApiClient.post(
+      '/api/auth/send_code',
+      body: {'phone': phone},
+      withAuth: false,
+    );
+    return Map<String, dynamic>.from(data);
+  }
+
+  /// Проверить SMS-код. Сайт ставит cookie-сессию.
+  static Future<Map<String, dynamic>> verifyCode(String phone, String code) async {
+    final data = await ApiClient.post(
+      '/api/auth/verify_code',
+      body: {'phone': phone, 'code': code},
+      withAuth: false,
+    );
+    final map = Map<String, dynamic>.from(data);
+    // Cookie уже сохранена в _saveCookiesFromResponse
+    if (map['status'] == 'ok') {
+      await _persistAuth(map);
+    }
+    return map;
+  }
+
+  static Future<Map<String, dynamic>> pollVerify(String phone) async {
+    final data = await ApiClient.post(
+      '/api/auth/verify_code',
+      body: {'phone': phone, 'code': ''},
+      withAuth: false,
+    );
+    final map = Map<String, dynamic>.from(data);
+    if (map['status'] == 'ok') {
+      await _persistAuth(map);
+    }
+    return map;
+  }
+
+  static Future<void> _persistAuth(Map<String, dynamic> map) async {
+    // JWT (для совместимости с VPS)
+    if (map['token'] != null) {
+      await AppConfig.saveJwtToken(map['token'].toString());
+    }
+    // Телефон
+    final client = map['client'];
+    if (client is Map && client['phone'] != null) {
+      await AppConfig.saveClientPhone(client['phone'].toString());
+    } else if (map['phone'] != null) {
+      await AppConfig.saveClientPhone(map['phone'].toString());
+    }
+    // Cookie уже сохранена в ApiClient._saveCookiesFromResponse
+  }
+
+  static Future<Map<String, dynamic>> register({
+    required String phone,
+    required String name,
+    required String birthday,
+    required String street,
+    required String house,
+    required String entrance,
+    required String floor,
+    required String apartment,
+    required String addressComment,
+  }) async {
+    final data = await ApiClient.post(
+      '/api/auth/register',
+      body: {
+        'phone': phone,
+        'name': name,
+        'birthday': birthday,
+        'street': street,
+        'house': house,
+        'entrance': entrance,
+        'floor': floor,
+        'apartment': apartment,
+        'address_comment': addressComment,
+      },
+      withAuth: false,
+    );
+    final map = Map<String, dynamic>.from(data);
+    if (map['status'] == 'ok') {
+      await _persistAuth(map);
+    }
+    return map;
+  }
+
+  /// Выход: очистка cookie + JWT.
+  static Future<void> logout() async {
+    try {
+      await ApiClient.post('/api/auth/logout');
+    } catch (_) {}
+    await AppConfig.clearJwtToken();
+    await AppConfig.clearSessionCookie();
+  }
+
+  /// ⭐ Проверка авторизации — как сайт, через cookie.
+  ///   Сайт отвечает is_authenticated: true, если cookie валидна.
+  static Future<Map<String, dynamic>?> checkMe() async {
+    // Пробуем текущий хост, потом второй
+    final hosts = <String>[];
+    if (AppConfig.apiHost.isNotEmpty) hosts.add(AppConfig.apiHost);
+    for (final h in AppConfig.getAllApiHosts()) {
+      if (!hosts.contains(h)) hosts.add(h);
+    }
+
+    for (final host in hosts) {
+      try {
+        final data = await ApiClient.getOnHost('/api/auth/me', host, withAuth: true);
+        if (data is Map && data['is_authenticated'] == true) {
+          final client = data['client'];
+          if (client is Map) {
+            debugPrint('AUTH: авторизован через $host');
+            return Map<String, dynamic>.from(client);
+          }
+        }
+      } catch (_) {
+        // пробуем следующий
+      }
+    }
+    return null;
+  }
+
+  static Future<bool> isTokenValid() async {
+    final cookie = await AppConfig.getSessionCookie();
+    if (cookie != null && cookie.isNotEmpty) return true;
+    final token = await AppConfig.getJwtToken();
+    return token != null && token.isNotEmpty;
+  }
+
+  static Future<List<Map<String, dynamic>>> getPublicReviews() async {
+    try {
+      final data = await ApiClient.get('/api/reviews/public', withAuth: false);
+      if (data is Map && data['reviews'] is List) {
+        return (data['reviews'] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+      return [];
+    } catch (_) {
+      return [];
+    }
+  }
+}
+
+
+========== lib\screens\auth\login_screen.dart ==========
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../services/auth_service.dart';
+import 'sms_code_screen.dart';
+import 'call_verify_screen.dart';
+
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key});
+
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  final _phoneCtrl = TextEditingController();
+  bool _loading = false;
+  String _error = '';
+
+  @override
+  void dispose() {
+    _phoneCtrl.dispose();
+    super.dispose();
+  }
+
+  String _digits(String s) => s.replaceAll(RegExp(r'\D'), '');
+
+  /// Приводит номер к виду '+7XXXXXXXXXX'.
+  /// На входе — 10 цифр (без 7).
+  String _normalizePhone(String raw) {
+    var val = _digits(raw);
+    if (val.length > 10) val = val.substring(0, 10);
+    if (val.isEmpty) return '';
+    return '+7$val';
+  }
+
+  Future<void> _sendCode() async {
+    setState(() {
+      _error = '';
+      _loading = true;
+    });
+    try {
+      final raw = _phoneCtrl.text.trim();
+      final digits = _digits(raw);
+      if (digits.length != 10) {
+        setState(() => _error = 'Введите 10 цифр номера (без +7)');
+        return;
+      }
+
+      final normalized = _normalizePhone(raw);
+
+      final data = await AuthService.sendCode(normalized);
+      if (!mounted) return;
+
+      if (data['status'] == 'ok') {
+        final phone = data['phone']?.toString() ?? normalized;
+        final method = data['method']?.toString() ?? 'sms';
+
+        if (method == 'reverse_flash_call') {
+          final number = data['number_to_call']?.toString() ?? '';
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (_) => CallVerifyScreen(
+                phone: phone,
+                numberToCall: number,
+              ),
+            ),
+          );
+        } else {
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (_) => SmsCodeScreen(phone: phone),
+            ),
+          );
+        }
+      } else {
+        setState(() => _error = data['error']?.toString() ?? 'Ошибка отправки кода');
+      }
+    } catch (e) {
+      setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Вход в Bento')),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 20),
+            const Icon(Icons.lunch_dining, size: 80, color: Color(0xFFFF9800)),
+            const SizedBox(height: 24),
+            const Text(
+              'Введите номер телефона',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              '10 цифр, без +7 (он уже подставлен)',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+            const SizedBox(height: 24),
+            TextField(
+              controller: _phoneCtrl,
+              keyboardType: TextInputType.phone,
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(10),
+              ],
+              decoration: const InputDecoration(
+                labelText: 'Телефон',
+                hintText: '999 123-45-67',
+                border: OutlineInputBorder(),
+                prefixIcon: Icon(Icons.phone),
+                prefixText: '+7 ',
+                prefixStyle: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFFFF9800),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: _loading ? null : _sendCode,
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFFF9800),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+              ),
+              child: _loading
+                  ? const SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2,
+                      ),
+                    )
+                  : const Text('Получить код', style: TextStyle(fontSize: 16)),
+            ),
+            if (_error.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.red.shade50,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.red),
+                ),
+                child: Text(_error, style: TextStyle(color: Colors.red.shade900)),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+
+========== lib\screens\auth\sms_code_screen.dart ==========
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../services/auth_service.dart';
+import '../../services/snack_service.dart';
+import '../../services/fcm_service.dart';
+import '../main_shell.dart';
+import 'login_screen.dart';
+
+class SmsCodeScreen extends StatefulWidget {
+  final String phone;
+  const SmsCodeScreen({super.key, required this.phone});
+
+  @override
+  State<SmsCodeScreen> createState() => _SmsCodeScreenState();
+}
+
+class _SmsCodeScreenState extends State<SmsCodeScreen> {
+  final _codeCtrl = TextEditingController();
+  bool _loading = false;
+  String _error = '';
+
+  @override
+  void dispose() {
+    _codeCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _verify() async {
+    setState(() {
+      _error = '';
+      _loading = true;
+    });
+    try {
+      final code = _codeCtrl.text.trim();
+      if (code.length != 4) {
+        setState(() => _error = 'Введите 4-значный код');
+        return;
+      }
+
+      final data = await AuthService.verifyCode(widget.phone, code);
+      if (!mounted) return;
+
+      if (data['status'] == 'ok') {
+        // ⭐ FCM: регистрируем токен на сервере ⭐
+        try {
+          await FcmService.init(phone: widget.phone);
+        } catch (e) {
+          debugPrint('FCM init error: $e');
+        }
+        if (data['is_new_client'] == true) {
+          SnackService.error('Регистрация нового клиента — скоро появится');
+        } else {
+          Navigator.of(context).pushAndRemoveUntil(
+            MaterialPageRoute(builder: (_) => const MainShell()),
+            (_) => false,
+          );
+        }
+      } else {
+        setState(() => _error = data['error']?.toString() ?? 'Неверный код');
+      }
+    } catch (e) {
+      setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Код из SMS')),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 20),
+            const Icon(Icons.sms, size: 80, color: Color(0xFFFF9800)),
+            const SizedBox(height: 24),
+            Text(
+              'Код отправлен на\n${widget.phone}',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 16, color: Colors.grey),
+            ),
+            const SizedBox(height: 24),
+            TextField(
+              controller: _codeCtrl,
+              keyboardType: TextInputType.number,
+              maxLength: 4,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 28, letterSpacing: 12),
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: const InputDecoration(
+                labelText: 'Код',
+                hintText: '0000',
+                border: OutlineInputBorder(),
+                counterText: '',
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: _loading ? null : _verify,
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFFF9800),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+              ),
+              child: _loading
+                  ? const SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2,
+                      ),
+                    )
+                  : const Text('Войти', style: TextStyle(fontSize: 16)),
+            ),
+            const SizedBox(height: 12),
+            TextButton(
+              onPressed: () {
+                Navigator.of(context).pushReplacement(
+                  MaterialPageRoute(builder: (_) => const LoginScreen()),
+                );
+              },
+              child: const Text('← Изменить номер'),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF8E1),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFFFCC80)),
+              ),
+              child: const Text(
+                '📩 СМС могут приходить с задержкой и попадать в «Спам».\n'
+                '📨 Отправитель — неизвестный номер, текст: '
+                '«123-Vash kod podtverzhdeniya na resurse partnyora...»',
+                style: TextStyle(fontSize: 12, color: Color(0xFF856404)),
+              ),
+            ),
+            if (_error.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.red.shade50,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.red),
+                ),
+                child: Text(_error, style: TextStyle(color: Colors.red.shade900)),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+
+========== lib\screens\auth\call_verify_screen.dart ==========
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../services/auth_service.dart';
+import '../../services/snack_service.dart';
+import '../main_shell.dart';
+import 'login_screen.dart';
+
+class CallVerifyScreen extends StatefulWidget {
+  final String phone;
+  final String numberToCall;
+
+  const CallVerifyScreen({
+    super.key,
+    required this.phone,
+    required this.numberToCall,
+  });
+
+  @override
+  State<CallVerifyScreen> createState() => _CallVerifyScreenState();
+}
+
+class _CallVerifyScreenState extends State<CallVerifyScreen>
+    with WidgetsBindingObserver {
+  Timer? _tickTimer;
+  Timer? _pollTimer;
+  int _secondsLeft = 300;
+  int _pollCount = 0;
+  static const _maxPolls = 150;
+  bool _polling = false;
+  bool _done = false;
+  String _status = 'Ожидаем звонок...';
+  Color _statusColor = const Color(0xFFF57C00);
+  Color _statusBg = const Color(0xFFFFF8E1);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _startTimers();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _stopTimers();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _pollOnce();
+    }
+  }
+
+  void _startTimers() {
+    _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      if (_secondsLeft <= 0) {
+        _stopTimers();
+        setState(() {
+          _status = '⏰ Время истекло. Вернитесь назад и попробуйте снова.';
+          _statusColor = Colors.red.shade700;
+          _statusBg = Colors.red.shade50;
+        });
+        return;
+      }
+      setState(() => _secondsLeft--);
+    });
+
+    _pollTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      _pollOnce();
+    });
+  }
+
+  void _stopTimers() {
+    _tickTimer?.cancel();
+    _tickTimer = null;
+    _pollTimer?.cancel();
+    _pollTimer = null;
+  }
+
+  Future<void> _pollOnce() async {
+    if (_polling || _done) return;
+    _polling = true;
+    _pollCount++;
+
+    if (_pollCount > _maxPolls) {
+      _stopTimers();
+      if (mounted) {
+        setState(() {
+          _status = '⏰ Время истекло. Вернитесь назад и попробуйте снова.';
+          _statusColor = Colors.red.shade700;
+          _statusBg = Colors.red.shade50;
+        });
+      }
+      _polling = false;
+      return;
+    }
+
+    try {
+      final data = await AuthService.pollVerify(widget.phone);
+      if (!mounted) return;
+
+      final status = data['status']?.toString() ?? '';
+
+      if (status == 'ok') {
+        _done = true;
+        _stopTimers();
+        setState(() {
+          _status = '✅ Номер подтверждён!';
+          _statusColor = const Color(0xFF27AE60);
+          _statusBg = const Color(0xFFE8F5E9);
+        });
+        await Future.delayed(const Duration(milliseconds: 500));
+        if (!mounted) return;
+
+        if (data['is_new_client'] == true) {
+          SnackService.error('Регистрация нового клиента — скоро появится');
+        } else {
+          Navigator.of(context).pushAndRemoveUntil(
+            MaterialPageRoute(builder: (_) => const MainShell()),
+            (_) => false,
+          );
+        }
+      } else if (status == 'pending') {
+        // ждём
+      } else if (data['error'] != null) {
+        _stopTimers();
+        setState(() {
+          _status = '⚠️ ${data['error']}';
+          _statusColor = Colors.red.shade700;
+          _statusBg = Colors.red.shade50;
+        });
+      }
+    } catch (_) {
+      // сеть моргнула
+    } finally {
+      _polling = false;
+    }
+  }
+
+  Future<void> _call() async {
+    final tel = widget.numberToCall.replaceAll(RegExp(r'[^\d+]'), '');
+    if (tel.isEmpty) return;
+    final uri = Uri.parse('tel:$tel');
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri);
+    }
+  }
+
+  String _fmtTime(int sec) {
+    final m = sec ~/ 60;
+    final s = sec % 60;
+    return '$m:${s.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasNumber = widget.numberToCall.trim().isNotEmpty;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Подтверждение звонком')),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 20),
+            const Icon(Icons.phone_in_talk, size: 80, color: Color(0xFFFF9800)),
+            const SizedBox(height: 20),
+            const Text(
+              'Позвоните на номер',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 16, color: Colors.grey),
+            ),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF3E0),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFFF9800), width: 2),
+              ),
+              child: Column(
+                children: [
+                  const Text(
+                    'НАЖМИТЕ НА НОМЕР ДЛЯ ЗВОНКА',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFFE65100),
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.5,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  if (hasNumber)
+                    GestureDetector(
+                      onTap: _call,
+                      child: Text(
+                        widget.numberToCall,
+                        style: const TextStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFFE65100),
+                        ),
+                      ),
+                    )
+                  else
+                    const Text(
+                      'Номер временно недоступен',
+                      style: TextStyle(fontSize: 18, color: Colors.grey),
+                    ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Звонок бесплатный и короткий — сбросьте, как только пошёл вызов',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: _statusBg,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: _statusColor.withOpacity(0.4)),
+              ),
+              child: Text(
+                _status,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: _statusColor,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Сессия действительна: ${_fmtTime(_secondsLeft)}',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+            const SizedBox(height: 20),
+            TextButton(
+              onPressed: () {
+                // ⭐ Заменяем текущий экран на LoginScreen ⭐
+                Navigator.of(context).pushReplacement(
+                  MaterialPageRoute(builder: (_) => const LoginScreen()),
+                );
+              },
+              child: const Text('← Изменить номер'),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF8E1),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFFFCC80)),
+              ),
+              child: const Text(
+                '📞 После звонка номер автоматически подтвердится за несколько секунд. '
+                'Код вводить не нужно.',
+                style: TextStyle(fontSize: 12, color: Color(0xFF856404)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+
+========== lib\api\api_client.dart ==========
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
+import 'package:cronet_http/cronet_http.dart';
+import '../config.dart';
+
+/// ⭐ HTTP-клиент на НАТИВНОМ стеке:
+///   - Android: Cronet (Chrome) → HTTP/2, QUIC, TLS-кэш
+///   - Desktop/Windows: IOClient с identity
+///   - iOS: IOClient (Cupertino — потом)
+class ApiClient {
+  static http.Client? _client;
+  static String? _clientType;
+
+  static http.Client get client {
+    if (_client != null) return _client!;
+
+    try {
+      if (Platform.isAndroid) {
+        _client = CronetClient.defaultCronetEngine();
+        _clientType = 'Cronet (Android)';
+        debugPrint('API: Cronet (Android) initialized');
+      } else {
+        final httpClient = HttpClient()
+          ..connectionTimeout = const Duration(seconds: 30)
+          ..idleTimeout = const Duration(seconds: 30)
+          ..autoUncompress = false
+          ..badCertificateCallback = (cert, host, port) => true;
+        _client = IOClient(httpClient);
+        _clientType = 'IOClient (Desktop)';
+        debugPrint('API: IOClient (Desktop) initialized');
+      }
+    } catch (e) {
+      debugPrint('API: native HTTP error, fallback to IOClient: $e');
+      final httpClient = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 30)
+        ..idleTimeout = const Duration(seconds: 30)
+        ..autoUncompress = false
+        ..badCertificateCallback = (cert, host, port) => true;
+      _client = IOClient(httpClient);
+      _clientType = 'IOClient (fallback)';
+    }
+
+    return _client!;
+  }
+
+  static String? get clientType => _clientType;
+
+  static const String _userAgent =
+      'Mozilla/5.0 (Linux; Android 14; SM-G991B) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36';
+
+  static Future<Map<String, String>> _headers({bool withAuth = true}) async {
+    final headers = <String, String>{
+      'Accept': 'application/json, text/plain, */*',
+      'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.8',
+      'Accept-Encoding': 'identity',
+      'User-Agent': _userAgent,
+      'Origin': AppConfig.apiHost,
+      'Referer': '${AppConfig.apiHost}/',
+    };
+
+    if (withAuth) {
+      final cookie = await AppConfig.getSessionCookie();
+      if (cookie != null && cookie.isNotEmpty) {
+        headers['Cookie'] = cookie;
+      }
+      final token = await AppConfig.getJwtToken();
+      if (token != null && token.isNotEmpty) {
+        headers['Authorization'] = 'Bearer $token';
+      }
+    }
+
+    return headers;
+  }
+
+  static Future<void> _saveCookiesFromResponse(http.Response response) async {
+    final setCookie = response.headers['set-cookie'];
+    if (setCookie == null || setCookie.isEmpty) return;
+
+    final cookies = <String>[];
+    for (final part in setCookie.split(',')) {
+      final trimmed = part.trim();
+      if (trimmed.isEmpty) continue;
+      final semi = trimmed.indexOf(';');
+      final pair = semi >= 0 ? trimmed.substring(0, semi) : trimmed;
+      if (pair.contains('=')) cookies.add(pair);
+    }
+    if (cookies.isEmpty) return;
+
+    final existing = await AppConfig.getSessionCookie() ?? '';
+    final map = <String, String>{};
+    for (final c in existing.split(';')) {
+      final t = c.trim();
+      if (t.isEmpty) continue;
+      final idx = t.indexOf('=');
+      if (idx > 0) map[t.substring(0, idx)] = t.substring(idx + 1);
+    }
+    for (final c in cookies) {
+      final idx = c.indexOf('=');
+      if (idx > 0) map[c.substring(0, idx)] = c.substring(idx + 1);
+    }
+    final merged = map.entries.map((e) => '${e.key}=${e.value}').join('; ');
+    await AppConfig.saveSessionCookie(merged);
+    debugPrint('API: cookie сохранена (${map.keys.join(", ")})');
+  }
+
+  static Uri _uri(String path, [Map<String, String>? query, String? overrideHost]) {
+    final base = overrideHost ?? AppConfig.apiHost;
+    if (base.isEmpty) {
+      throw Exception('API host не установлен. Выберите город.');
+    }
+    final uri = Uri.parse('$base$path');
+    if (query != null && query.isNotEmpty) {
+      return uri.replace(queryParameters: {...uri.queryParameters, ...query});
+    }
+    return uri;
+  }
+
+  static Future<dynamic> get(
+    String path, {
+    Map<String, String>? query,
+    bool withAuth = true,
+  }) async {
+    final headers = await _headers(withAuth: withAuth);
+    try {
+      final response = await client
+          .get(_uri(path, query), headers: headers)
+          .timeout(const Duration(seconds: 30));
+      await _saveCookiesFromResponse(response);
+      return _parse(response);
+    } catch (e) {
+      _logNetworkError(path, e);
+      rethrow;
+    }
+  }
+
+  static Future<dynamic> getOnHost(
+    String path,
+    String host, {
+    Map<String, String>? query,
+    bool withAuth = true,
+  }) async {
+    final headers = await _headers(withAuth: withAuth);
+    try {
+      final response = await client
+          .get(_uri(path, query, host), headers: headers)
+          .timeout(const Duration(seconds: 30));
+      await _saveCookiesFromResponse(response);
+      return _parse(response);
+    } catch (e) {
+      _logNetworkError('$host$path', e);
+      rethrow;
+    }
+  }
+
+  static Future<dynamic> post(
+    String path, {
+    Map<String, dynamic>? body,
+    bool withAuth = true,
+  }) async {
+    final headers = await _headers(withAuth: withAuth);
+    headers['Content-Type'] = 'application/json';
+    try {
+      final response = await client
+          .post(
+            _uri(path),
+            headers: headers,
+            body: body != null ? jsonEncode(body) : null,
+          )
+          .timeout(const Duration(seconds: 30));
+      await _saveCookiesFromResponse(response);
+      return _parse(response);
+    } catch (e) {
+      _logNetworkError(path, e);
+      rethrow;
+    }
+  }
+
+  static Future<dynamic> postOnHost(
+    String path,
+    String host, {
+    Map<String, dynamic>? body,
+    bool withAuth = true,
+  }) async {
+    final headers = await _headers(withAuth: withAuth);
+    headers['Content-Type'] = 'application/json';
+    try {
+      final response = await client
+          .post(
+            _uri(path, null, host),
+            headers: headers,
+            body: body != null ? jsonEncode(body) : null,
+          )
+          .timeout(const Duration(seconds: 30));
+      await _saveCookiesFromResponse(response);
+      return _parse(response);
+    } catch (e) {
+      _logNetworkError('$host$path', e);
+      rethrow;
+    }
+  }
+
+  static Future<dynamic> put(
+    String path, {
+    Map<String, dynamic>? body,
+    bool withAuth = true,
+  }) async {
+    final headers = await _headers(withAuth: withAuth);
+    headers['Content-Type'] = 'application/json';
+    try {
+      final response = await client
+          .put(
+            _uri(path),
+            headers: headers,
+            body: body != null ? jsonEncode(body) : null,
+          )
+          .timeout(const Duration(seconds: 30));
+      await _saveCookiesFromResponse(response);
+      return _parse(response);
+    } catch (e) {
+      _logNetworkError(path, e);
+      rethrow;
+    }
+  }
+
+  static void _logNetworkError(String path, Object error) {
+    final msg = error.toString();
+    if (msg.contains('Connection reset')) {
+      debugPrint('API [$path] CONNECTION RESET');
+    } else if (msg.contains('HandshakeException')) {
+      debugPrint('API [$path] TLS HANDSHAKE ERROR');
+    } else if (msg.contains('SocketException')) {
+      debugPrint('API [$path] SOCKET ERROR');
+    } else if (msg.contains('TimeoutException') || msg.contains('Таймаут')) {
+      debugPrint('API [$path] TIMEOUT');
+    } else {
+      debugPrint('API [$path] ERROR: $error');
+    }
+  }
+
+  
+  /// ⭐ GET байтов (для фото). Через тот же клиент (Cronet на Android).
+  static Future<List<int>> getBytes(String url) async {
+    final headers = await _headers(withAuth: false);
+    try {
+      final response = await client
+          .get(Uri.parse(url), headers: headers)
+          .timeout(const Duration(seconds: 30));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw ApiException(response.statusCode, 'HTTP ${response.statusCode}');
+      }
+      return response.bodyBytes;
+    } catch (e) {
+      _logNetworkError(url, e);
+      rethrow;
+    }
+  }
+static dynamic _parse(http.Response response) {
+    final raw = response.body;
+    dynamic json;
+    try {
+      json = raw.isNotEmpty ? jsonDecode(raw) : null;
+    } catch (_) {
+      json = raw;
+    }
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return json;
+    }
+    final message = (json is Map && json['error'] != null)
+        ? json['error'].toString()
+        : 'HTTP ${response.statusCode}';
+    throw ApiException(response.statusCode, message);
+  }
+}
+
+class ApiException implements Exception {
+  final int statusCode;
+  final String message;
+  ApiException(this.statusCode, this.message);
+
+  @override
+  String toString() => message;
+}
