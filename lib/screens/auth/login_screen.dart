@@ -12,8 +12,16 @@ const String _termsUrl = 'https://aero51.ru/terms';
 class LoginScreen extends StatefulWidget {
   final String initialPhone;
   final bool initialAgree;
+  final String initialMethod;
+  final bool openPhoneMethodDialog;
 
-  const LoginScreen({super.key, this.initialPhone = '', this.initialAgree = false});
+  const LoginScreen({
+    super.key,
+    this.initialPhone = '',
+    this.initialAgree = false,
+    this.initialMethod = 'flash_call',
+    this.openPhoneMethodDialog = false,
+  });
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -35,6 +43,16 @@ class _LoginScreenState extends State<LoginScreen> {
     } else if (p.length == 10) {
       _phoneCtrl.text = p;
     }
+    if (widget.initialMethod == 'reverse_flash_call' ||
+        widget.initialMethod == 'flash_call') {
+      _method = widget.initialMethod;
+    }
+    _showPhoneForm = widget.openPhoneMethodDialog;
+    if (widget.openPhoneMethodDialog) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openMethodDialogFromBack();
+      });
+    }
   }
 
   @override
@@ -54,6 +72,10 @@ class _LoginScreenState extends State<LoginScreen> {
 
   String _methodTitle(String value) =>
       value == 'reverse_flash_call' ? 'Обратный флеш-звонок' : 'Флеш-звонок';
+
+  String _methodDescription(String value) => value == 'reverse_flash_call'
+      ? 'Позвоните на указанный номер — вход подтвердится автоматически, код вводить не нужно.'
+      : 'Поступит короткий звонок-сброс. Код — последние 4 цифры входящего номера, трубку брать не нужно.';
 
   void _openLegal(String title, String url) {
     Navigator.of(context).push(
@@ -153,6 +175,17 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _onPhoneLoginTap() async {
     if (_loading) return;
     final selected = await _showPhoneMethodDialog();
+    if (!mounted || selected == null) return;
+    setState(() {
+      _method = selected;
+      _showPhoneForm = true;
+      _error = '';
+    });
+  }
+
+  Future<void> _openMethodDialogFromBack() async {
+    if (_loading) return;
+    final selected = await _showPhoneMethodDialog(prechecked: true);
     if (!mounted || selected == null) return;
     setState(() {
       _method = selected;
@@ -269,9 +302,9 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Future<String?> _showPhoneMethodDialog() {
+  Future<String?> _showPhoneMethodDialog({bool prechecked = false}) {
     String selected = _method;
-    bool accepted = false;
+    bool accepted = prechecked;
     return showDialog<String>(
       context: context,
       barrierDismissible: false,
@@ -445,7 +478,15 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Вход в Bento')),
+      appBar: AppBar(
+        title: const Text('Вход в Bento'),
+        leading: _showPhoneForm
+            ? IconButton(
+                icon: const Icon(Icons.arrow_back),
+                onPressed: _loading ? null : _openMethodDialogFromBack,
+              )
+            : null,
+      ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(
@@ -529,27 +570,36 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ),
               const SizedBox(height: 10),
-              Row(
-                children: [
-                  const Icon(Icons.sms_outlined, size: 18, color: Colors.grey),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
+              Container(
+                padding: const EdgeInsets.all(10),
+                margin: const EdgeInsets.only(bottom: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8F9FA),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
                       'Способ: ${_methodTitle(_method)}',
                       style: const TextStyle(
                         fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.bold,
                         color: Color(0xFF2C3E50),
                       ),
                     ),
-                  ),
-                  TextButton(
-                    onPressed: _loading ? null : _onPhoneLoginTap,
-                    child: const Text('Изменить'),
-                  ),
-                ],
+                    const SizedBox(height: 4),
+                    Text(
+                      _methodDescription(_method),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 6),
               FilledButton(
                 onPressed: _loading ? null : _sendCode,
                 style: FilledButton.styleFrom(
@@ -570,6 +620,10 @@ class _LoginScreenState extends State<LoginScreen> {
                         'Получить код',
                         style: TextStyle(fontSize: 16),
                       ),
+              ),
+              TextButton(
+                onPressed: _loading ? null : _openMethodDialogFromBack,
+                child: const Text('← Назад'),
               ),
             ],
             if (_error.isNotEmpty) ...[

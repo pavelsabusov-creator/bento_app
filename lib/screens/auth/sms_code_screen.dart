@@ -345,6 +345,8 @@ class _SmsCodeScreenState extends State<SmsCodeScreen> {
                     builder: (_) => LoginScreen(
                       initialPhone: widget.phone,
                       initialAgree: widget.agree,
+                      initialMethod: widget.method,
+                      openPhoneMethodDialog: true,
                     ),
                   ),
                 );
