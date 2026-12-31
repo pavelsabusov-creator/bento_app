@@ -24,7 +24,7 @@ class LocalNotifService {
   static Future<void> _doInit() async {
     tz.initializeTimeZones();
 
-    const android = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const android = AndroidInitializationSettings('ic_stat_bento');
     const ios = DarwinInitializationSettings(
       requestAlertPermission: true,
       requestBadgePermission: true,
@@ -123,6 +123,8 @@ class LocalNotifService {
         playSound: true,
         enableVibration: true,
         category: AndroidNotificationCategory.message,
+        icon: 'ic_stat_bento',
+        largeIcon: DrawableResourceAndroidBitmap('ic_notif_large'),
         visibility: NotificationVisibility.public,
       );
       const iosDetails = DarwinNotificationDetails(
@@ -160,6 +162,8 @@ class LocalNotifService {
         playSound: true,
         enableVibration: true,
         category: AndroidNotificationCategory.message,
+        icon: 'ic_stat_bento',
+        largeIcon: DrawableResourceAndroidBitmap('ic_notif_large'),
         visibility: NotificationVisibility.public,
       );
       const iosDetails = DarwinNotificationDetails(
