@@ -90,6 +90,16 @@ jobs:
           ls -lh build/ios/ipa
           find build/ios/ipa -maxdepth 1 -name '*.ipa'
 
+      - name: Verify APNs entitlement
+        run: |
+          IPA=$(find build/ios/ipa -maxdepth 1 -name '*.ipa' | head -n 1)
+          rm -rf "$RUNNER_TEMP/ipa_entitlements_check"
+          mkdir -p "$RUNNER_TEMP/ipa_entitlements_check"
+          unzip -q "$IPA" -d "$RUNNER_TEMP/ipa_entitlements_check"
+          codesign -d --entitlements :- "$RUNNER_TEMP/ipa_entitlements_check/Payload/Runner.app" 2>/dev/null | tee "$RUNNER_TEMP/entitlements.plist"
+          grep -q '<key>aps-environment</key>' "$RUNNER_TEMP/entitlements.plist"
+          echo "APNs entitlement present"
+
       - name: Upload signed IPA
         uses: actions/upload-artifact@v4
         with:
