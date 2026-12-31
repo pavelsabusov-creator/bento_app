@@ -181,8 +181,13 @@ class AuthService {
         if (data is Map && data['is_authenticated'] == true) {
           final client = data['client'];
           if (client is Map) {
+            final clientMap = Map<String, dynamic>.from(client);
+            final phone = (clientMap['phone'] ?? '').toString();
+            if (phone.isNotEmpty) {
+              await AppConfig.saveClientPhone(phone);
+            }
             debugPrint('AUTH: авторизован через $host');
-            return Map<String, dynamic>.from(client);
+            return clientMap;
           }
         }
       } catch (_) {}

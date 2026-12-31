@@ -2,6 +2,7 @@ import 'dart:io' show Platform;
 
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../api/api_client.dart';
@@ -57,8 +58,37 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 }
 
 class PushService {
+  static const MethodChannel _apnsChannel = MethodChannel('ru.bento.app/apns');
+
+  static Future<String?> _nativeApnsToken({bool requestRegistration = false}) async {
+    if (!Platform.isIOS) return null;
+    try {
+      if (requestRegistration) {
+        await _apnsChannel.invokeMethod('register');
+      }
+      final token = await _apnsChannel.invokeMethod<String>('getApnsToken');
+      if (token != null && token.trim().isNotEmpty) {
+        return token.trim();
+      }
+    } catch (e) {
+      debugPrint('PushService: native APNs error: $e');
+    }
+    return null;
+  }
+
   static Future<void> init() async {
     try {
+      if (Platform.isIOS) {
+        _apnsChannel.setMethodCallHandler((call) async {
+          if (call.method == 'apnsToken') {
+            final token = (call.arguments ?? '').toString().trim();
+            if (token.isNotEmpty) {
+              await refreshApnsToken();
+            }
+          }
+          return null;
+        });
+      }
       final messaging = FirebaseMessaging.instance;
 
       // ⭐ Разрешение НЕ запрашиваем здесь — оно выдаётся через модалку в main.dart
@@ -162,14 +192,24 @@ class PushService {
         return;
       }
 
-      // Инициируем регистрацию в APNs/Firebase, затем ждём токен устройства.
+      // Сначала пробуем нативный APNs-токен, затем Firebase/FCM.
+      String? apnsToken = await _nativeApnsToken(requestRegistration: true);
       try {
         await FirebaseMessaging.instance.getToken();
       } catch (_) {}
-      String? apnsToken = await FirebaseMessaging.instance.getAPNSToken();
+      if (apnsToken == null || apnsToken.isEmpty) {
+        try {
+          apnsToken = await FirebaseMessaging.instance.getAPNSToken();
+        } catch (_) {}
+      }
       for (var i = 0; i < 20 && (apnsToken == null || apnsToken.isEmpty); i++) {
         await Future.delayed(const Duration(seconds: 1));
-        apnsToken = await FirebaseMessaging.instance.getAPNSToken();
+        apnsToken = await _nativeApnsToken();
+        if (apnsToken == null || apnsToken.isEmpty) {
+          try {
+            apnsToken = await FirebaseMessaging.instance.getAPNSToken();
+          } catch (_) {}
+        }
       }
       if (apnsToken == null || apnsToken.isEmpty) {
         debugPrint('PushService: APNs-токен пустой');
