@@ -83,11 +83,23 @@ class LocalNotifService {
 
     final androidImpl = _plugin.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
-    if (androidImpl == null) return;
+    if (androidImpl != null) {
+      try {
+        await androidImpl.requestNotificationsPermission();
+      } catch (_) {}
+    }
 
-    try {
-      await androidImpl.requestNotificationsPermission();
-    } catch (_) {}
+    final iosImpl = _plugin.resolvePlatformSpecificImplementation<
+        IOSFlutterLocalNotificationsPlugin>();
+    if (iosImpl != null) {
+      try {
+        await iosImpl.requestPermissions(
+          alert: true,
+          badge: true,
+          sound: true,
+        );
+      } catch (_) {}
+    }
   }
 
   static Future<void> show({

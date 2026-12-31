@@ -1672,16 +1672,25 @@ class _CartScreenState extends State<CartScreen> {
                           child: CircularProgressIndicator(
                               color: Colors.white, strokeWidth: 2),
                         )
-                      : FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            state.checkoutBtnText,
-                            textAlign: TextAlign.center,
-                            maxLines: 3,
-                            style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                height: 1.15),
+                      : LayoutBuilder(
+                          builder: (context, constraints) => Center(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: SizedBox(
+                                width: constraints.maxWidth,
+                                child: Text(
+                                  state.checkoutBtnText,
+                                  textAlign: TextAlign.center,
+                                  maxLines: 3,
+                                  softWrap: true,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.bold,
+                                      height: 1.15),
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                 ),

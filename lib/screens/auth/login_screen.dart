@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../services/auth_service.dart';
 import '../web_view_screen.dart';
+import 'oauth_login_screen.dart';
 import 'sms_code_screen.dart';
 
 // ⭐ бэнто.рф = xn--90aydp7c.xn--p1ai (punycode) ⭐
@@ -24,7 +25,7 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _loading = false;
   bool _agree = false;
   String _error = '';
-  String _method = 'flash_call'; // 'reverse_flash_call' | 'pass_call' | 'flash_call' | 'telegram_otp' | 'max_bot' | 'mts_id'
+  String _method = 'flash_call'; // 'reverse_flash_call' | 'flash_call'
 
   @override
   void initState() {
@@ -118,6 +119,92 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  Future<void> _startOAuth(String provider) async {
+    if (!_agree) {
+      setState(() => _error =
+          'Необходимо принять Политику конфиденциальности и Пользовательское соглашение');
+      return;
+    }
+    if (_loading) return;
+    setState(() {
+      _error = '';
+      _loading = true;
+    });
+    String? result;
+    try {
+      result = await Navigator.of(context).push<String>(
+        MaterialPageRoute(
+          builder: (_) => OAuthLoginScreen(provider: provider),
+        ),
+      );
+    } catch (e) {
+      result = e.toString();
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+    if (!mounted) return;
+    if (result != null && result.isNotEmpty) {
+      setState(() => _error = result!);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(result)),
+      );
+    }
+  }
+
+  Widget _oauthButton({
+    required String label,
+    required String badge,
+    required Color color,
+    required VoidCallback? onTap,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: OutlinedButton(
+        onPressed: onTap,
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+          backgroundColor: Colors.white,
+          side: BorderSide(color: color.withValues(alpha: 0.35)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 28,
+              height: 28,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                badge,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF2C3E50),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _methodButton({
     required String value,
     required IconData icon,
@@ -186,6 +273,43 @@ class _LoginScreenState extends State<LoginScreen> {
             const Icon(Icons.lunch_dining, size: 64, color: Color(0xFFFF9800)),
             const SizedBox(height: 16),
             const Text(
+              'Вход через',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF2C3E50),
+              ),
+            ),
+            const SizedBox(height: 10),
+            _oauthButton(
+              label: 'Войти через VK ID',
+              badge: 'VK',
+              color: const Color(0xFF0077FF),
+              onTap: _loading ? null : () => _startOAuth('vk'),
+            ),
+            _oauthButton(
+              label: 'Войти через Яндекс ID',
+              badge: 'Я',
+              color: const Color(0xFFFC3F1D),
+              onTap: _loading ? null : () => _startOAuth('yandex'),
+            ),
+            const SizedBox(height: 12),
+            const Row(
+              children: [
+                Expanded(child: Divider()),
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(
+                    'Или по телефону',
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                ),
+                Expanded(child: Divider()),
+              ],
+            ),
+            const SizedBox(height: 12),
+            const Text(
               'Введите номер телефона',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
@@ -231,38 +355,14 @@ class _LoginScreenState extends State<LoginScreen> {
             _methodButton(
               value: 'reverse_flash_call',
               icon: Icons.phone_forwarded,
-              title: 'Обратный звонок',
+              title: 'Обратный флеш-звонок',
               subtitle: 'Позвоните на указанный номер',
-            ),
-            _methodButton(
-              value: 'pass_call',
-              icon: Icons.record_voice_over,
-              title: 'Голосовой код',
-              subtitle: 'Робот продиктует код голосом',
             ),
             _methodButton(
               value: 'flash_call',
               icon: Icons.phone_callback,
               title: 'Флеш-звонок',
               subtitle: 'Код — последние цифры входящего номера',
-            ),
-            _methodButton(
-              value: 'telegram_otp',
-              icon: Icons.send,
-              title: 'Telegram',
-              subtitle: 'Код придёт в Telegram',
-            ),
-            _methodButton(
-              value: 'max_bot',
-              icon: Icons.chat_bubble,
-              title: 'MAX — бот',
-              subtitle: 'Код в MAX после подтверждения номера',
-            ),
-            _methodButton(
-              value: 'mts_id',
-              icon: Icons.sim_card,
-              title: 'МТС ID',
-              subtitle: 'Подтверждение через оператора',
             ),
             const SizedBox(height: 4),
             Row(

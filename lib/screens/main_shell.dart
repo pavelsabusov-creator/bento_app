@@ -152,7 +152,7 @@ class MainShellState extends State<MainShell> {
               ),
               _NavItem(
                 icon: Icons.shopping_cart_outlined,
-                label1: 'Оформление',
+                label1: 'Корзина',
                 label2: 'заказа',
                 selected: _index == 3,
                 onTap: switchToCart,

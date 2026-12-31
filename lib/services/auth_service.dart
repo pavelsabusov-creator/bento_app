@@ -107,6 +107,10 @@ class AuthService {
   static Future<Map<String, dynamic>?> checkMe() async {
     final hosts = <String>[];
     if (AppConfig.apiHost.isNotEmpty) hosts.add(AppConfig.apiHost);
+    if (AppConfig.bootstrapHost.isNotEmpty &&
+        !hosts.contains(AppConfig.bootstrapHost)) {
+      hosts.add(AppConfig.bootstrapHost);
+    }
     for (final h in AppConfig.getAllApiHosts()) {
       if (!hosts.contains(h)) hosts.add(h);
     }
