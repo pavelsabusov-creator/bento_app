@@ -49,7 +49,7 @@ jobs:
       - name: Build Flutter iOS (unsigned)
         run: flutter build ios --release --no-codesign
 
-      - name: Archive by xcodebuild (unsigned)
+      - name: Archive by xcodebuild (signed with entitlements)
         run: |
           xcodebuild archive \
             -workspace ios/Runner.xcworkspace \
@@ -57,7 +57,13 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath build/ios/archive/Runner.xcarchive \
-            CODE_SIGNING_ALLOWED=NO
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="${APPLE_TEAM_ID}" \
+            CODE_SIGN_STYLE=Automatic \
+            CODE_SIGN_ENTITLEMENTS=Runner/Runner.entitlements
 
       - name: Export signed IPA
         run: |
