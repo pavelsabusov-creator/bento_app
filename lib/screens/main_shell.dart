@@ -50,11 +50,10 @@ class MainShellState extends State<MainShell> {
       Navigator.of(context, rootNavigator: true)
           .popUntil((route) => route.isFirst);
     } catch (_) {}
-    if (target == 'reviews') {
-      setState(() {
-        _index = 1;
-      });
-    } else if (target == 'orders') {
+    if (target == 'cart') {
+      switchToCart();
+    } else if (target == 'reviews' || target == 'orders') {
+      // И отзыв, и статус заказа ведут в «История и профиль» → «Заказы».
       switchToProfile(profileTab: 0);
     }
   }

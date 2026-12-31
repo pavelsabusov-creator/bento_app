@@ -13,10 +13,13 @@ String? notificationTargetForMessage(RemoteMessage message) {
   final data = message.data;
   final type = (data['type'] ?? '').toString().toLowerCase();
   final action = (data['action'] ?? data['screen'] ?? '').toString().toLowerCase();
+  if (action == 'cart' || type == 'cart' || type == 'cart_reminder') {
+    return 'cart';
+  }
   if (action == 'orders' || type == 'order_status' || data['order_id'] != null) {
     return 'orders';
   }
-  if (action == 'reviews' || type == 'review') {
+  if (action == 'reviews' || type == 'review' || type == 'review_reminder') {
     return 'reviews';
   }
   return null;
@@ -159,15 +162,14 @@ class PushService {
         return;
       }
 
+      // Инициируем регистрацию в APNs/Firebase, затем ждём токен устройства.
+      try {
+        await FirebaseMessaging.instance.getToken();
+      } catch (_) {}
       String? apnsToken = await FirebaseMessaging.instance.getAPNSToken();
-      if (apnsToken == null || apnsToken.isEmpty) {
-        try {
-          await FirebaseMessaging.instance.getToken();
-        } catch (_) {}
-        for (var i = 0; i < 5 && (apnsToken == null || apnsToken.isEmpty); i++) {
-          await Future.delayed(const Duration(seconds: 1));
-          apnsToken = await FirebaseMessaging.instance.getAPNSToken();
-        }
+      for (var i = 0; i < 20 && (apnsToken == null || apnsToken.isEmpty); i++) {
+        await Future.delayed(const Duration(seconds: 1));
+        apnsToken = await FirebaseMessaging.instance.getAPNSToken();
       }
       if (apnsToken == null || apnsToken.isEmpty) {
         debugPrint('PushService: APNs-токен пустой');

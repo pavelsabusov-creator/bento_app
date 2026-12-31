@@ -75,51 +75,50 @@ class AboutScreen extends StatelessWidget {
                       ),
                     if (status.phone.isNotEmpty) ...[
                       const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          GestureDetector(
-                            onTap: () async {
-                              final tel = status.phone
-                                  .replaceAll(RegExp(r'[^\d+]'), '');
-                              final uri = Uri.parse('tel:$tel');
-                              if (await canLaunchUrl(uri)) await launchUrl(uri);
-                            },
-                            child: Text(
-                              '📞 ${status.phone}',
-                              style: const TextStyle(
-                                fontSize: 15,
-                                color: Color(0xFFFF9800),
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
+                      GestureDetector(
+                        onTap: () async {
+                          final tel = status.phone
+                              .replaceAll(RegExp(r'[^\d+]'), '');
+                          final uri = Uri.parse('tel:$tel');
+                          if (await canLaunchUrl(uri)) await launchUrl(uri);
+                        },
+                        child: Text(
+                          '📞 ${status.phone}',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            color: Color(0xFFFF9800),
+                            fontWeight: FontWeight.bold,
                           ),
-                          if (city.isNotEmpty || fullAddress.isNotEmpty) ...[
-                            const SizedBox(width: 12),
-                            GestureDetector(
-                              onTap: () async {
-                                await _openMap(city, fullAddress);
-                              },
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: const [
-                                  Icon(Icons.map,
-                                      size: 16, color: Color(0xFF3498DB)),
-                                  SizedBox(width: 4),
-                                  Text(
-                                    'Построить маршрут',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      color: Color(0xFF3498DB),
-                                      fontWeight: FontWeight.bold,
-                                      decoration: TextDecoration.underline,
-                                    ),
-                                  ),
-                                ],
+                        ),
+                      ),
+                    ],
+                    if (city.isNotEmpty || fullAddress.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      GestureDetector(
+                        onTap: () async {
+                          await _openMap(city, fullAddress);
+                        },
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
+                          children: const [
+                            Icon(Icons.map,
+                                size: 16, color: Color(0xFF3498DB)),
+                            SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                'Построить маршрут',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: Color(0xFF3498DB),
+                                  fontWeight: FontWeight.bold,
+                                  decoration: TextDecoration.underline,
+                                ),
                               ),
                             ),
                           ],
-                        ],
+                        ),
                       ),
                     ],
                     if (vk.isNotEmpty) ...[

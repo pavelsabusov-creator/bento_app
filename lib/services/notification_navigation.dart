@@ -26,7 +26,7 @@ class NotificationNavigation {
   static void open(String? target) {
     if (target == null) return;
     final t = target.trim().toLowerCase();
-    if (t != 'reviews' && t != 'orders') return;
+    if (t != 'reviews' && t != 'orders' && t != 'cart') return;
     final h = _handler;
     if (h != null) {
       h(t);

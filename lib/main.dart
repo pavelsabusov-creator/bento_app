@@ -157,6 +157,11 @@ Future<void> _requestAllPermissions() async {
   try {
     await LocalNotifService.requestPermissions();
   } catch (_) {}
+
+  // После выдачи разрешения повторно пробуем получить APNs/FCM-токен.
+  try {
+    await PushService.refreshToken();
+  } catch (_) {}
 }
 
 Future<void> _showBlockModalIfNeeded() async {

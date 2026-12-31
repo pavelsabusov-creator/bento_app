@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -6,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config.dart';
+import 'push_service.dart';
 
 /// Сервис FCM.
 /// ⭐ Токен отправляется на ВСЕ VPS (оба города),
@@ -19,6 +21,11 @@ class FcmService {
 
   static Future<void> init({required String phone}) async {
     _lastPhone = phone;
+    if (Platform.isIOS) {
+      // На iOS храним именно APNs-токен в отдельной колонке apns_token.
+      await PushService.refreshToken();
+      return;
+    }
     try {
       final settings = await _messaging.requestPermission(
         alert: true,

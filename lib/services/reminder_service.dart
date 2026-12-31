@@ -32,6 +32,7 @@ class ReminderService {
         title: 'Бэнто',
         body: '🍣 В корзине остались товары — продолжим оформление?',
         when: when,
+        payload: 'cart',
       );
       if (!ok) debugPrint('[Reminder] cart schedule failed');
     } catch (e) {
