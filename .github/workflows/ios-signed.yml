@@ -49,7 +49,7 @@ jobs:
       - name: Build Flutter iOS (unsigned)
         run: flutter build ios --release --no-codesign
 
-      - name: Archive by xcodebuild (signed with entitlements)
+      - name: Archive by xcodebuild (unsigned)
         run: |
           xcodebuild archive \
             -workspace ios/Runner.xcworkspace \
@@ -57,13 +57,40 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath build/ios/archive/Runner.xcarchive \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            DEVELOPMENT_TEAM="${APPLE_TEAM_ID}" \
-            CODE_SIGN_STYLE=Automatic \
-            CODE_SIGN_ENTITLEMENTS=Runner/Runner.entitlements
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Prepare APNs entitlements for export
+        run: |
+          ARCHIVE="$PWD/build/ios/archive/Runner.xcarchive"
+          APP="$ARCHIVE/Products/Applications/Runner.app"
+          XCENT="$RUNNER_TEMP/archived-expanded-entitlements.xcent"
+          cat > "$XCENT" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>application-identifier</key>
+            <string>${APPLE_TEAM_ID}.ru.bento.bentoapp</string>
+            <key>aps-environment</key>
+            <string>production</string>
+            <key>beta-reports-active</key>
+            <true/>
+            <key>com.apple.developer.team-identifier</key>
+            <string>${APPLE_TEAM_ID}</string>
+            <key>get-task-allow</key>
+            <false/>
+            <key>keychain-access-groups</key>
+            <array>
+              <string>${APPLE_TEAM_ID}.*</string>
+            </array>
+          </dict>
+          </plist>
+          EOF
+          cp "$XCENT" "$APP/archived-expanded-entitlements.xcent"
+          cp "$XCENT" "$ARCHIVE/archived-expanded-entitlements.xcent"
+          cp "$XCENT" "$ARCHIVE/Products/Applications/archived-expanded-entitlements.xcent"
+          echo "Archive APNs entitlement files:"
+          find "$ARCHIVE" -maxdepth 4 -iname '*entitlement*' -o -iname '*.xcent'
 
       - name: Export signed IPA
         run: |
