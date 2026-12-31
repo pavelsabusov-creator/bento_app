@@ -18,6 +18,67 @@ class AuthService {
     return Map<String, dynamic>.from(data);
   }
 
+  /// Вход через бота MAX: создать одноразовую ссылку.
+  static Future<Map<String, dynamic>> startBotLogin(
+    String provider, {
+    String? phone,
+  }) async {
+    final body = <String, dynamic>{'provider': provider};
+    if (phone != null && phone.trim().isNotEmpty) body['phone'] = phone.trim();
+    final data = await ApiClient.post(
+      '/api/auth/bot/start',
+      body: body,
+      withAuth: false,
+    );
+    return Map<String, dynamic>.from(data);
+  }
+
+  /// Проверить статус входа через бота.
+  static Future<Map<String, dynamic>> botLoginStatus(
+    String loginId, {
+    bool includeCode = false,
+  }) async {
+    final query = <String, String>{'login_id': loginId};
+    if (includeCode) query['include_code'] = '1';
+    final data = await ApiClient.get(
+      '/api/auth/bot/status',
+      query: query,
+      withAuth: false,
+    );
+    return Map<String, dynamic>.from(data);
+  }
+
+  /// Отправить код входа в чат бота на указанный телефон.
+  static Future<Map<String, dynamic>> botLoginSendPhone({
+    required String loginId,
+    required String phone,
+  }) async {
+    final data = await ApiClient.post(
+      '/api/auth/bot/phone',
+      body: {'login_id': loginId, 'phone': phone},
+      withAuth: false,
+    );
+    return Map<String, dynamic>.from(data);
+  }
+
+  /// Проверить код из чата бота.
+  static Future<Map<String, dynamic>> botLoginVerify({
+    required String loginId,
+    required String code,
+  }) async {
+    final data = await ApiClient.post(
+      '/api/auth/bot/verify',
+      body: {'login_id': loginId, 'code': code},
+      withAuth: false,
+    );
+    final map = Map<String, dynamic>.from(data);
+    if (map['status'] == 'ok') {
+      await _persistAuth(map);
+      PushService.refreshToken();
+    }
+    return map;
+  }
+
   /// Поллинг статуса подтверждения (для reverse_flash_call / mts_id).
   static Future<Map<String, dynamic>> verifyStatus(String requestId) async {
     final data = await ApiClient.get(

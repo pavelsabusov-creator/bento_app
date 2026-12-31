@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../services/auth_service.dart';
 import '../web_view_screen.dart';
+import 'bot_login_screen.dart';
 import 'oauth_login_screen.dart';
 import 'sms_code_screen.dart';
 
@@ -19,7 +20,7 @@ class LoginScreen extends StatefulWidget {
     super.key,
     this.initialPhone = '',
     this.initialAgree = false,
-    this.initialMethod = 'flash_call',
+    this.initialMethod = 'reverse_flash_call',
     this.openPhoneMethodDialog = false,
   });
 
@@ -32,7 +33,7 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _loading = false;
   bool _showPhoneForm = false;
   String _error = '';
-  String _method = 'flash_call'; // 'reverse_flash_call' | 'flash_call'
+  String _method = 'reverse_flash_call'; // только обратный флеш-звонок
 
   @override
   void initState() {
@@ -43,8 +44,7 @@ class _LoginScreenState extends State<LoginScreen> {
     } else if (p.length == 10) {
       _phoneCtrl.text = p;
     }
-    if (widget.initialMethod == 'reverse_flash_call' ||
-        widget.initialMethod == 'flash_call') {
+    if (widget.initialMethod == 'reverse_flash_call') {
       _method = widget.initialMethod;
     }
     _showPhoneForm = widget.openPhoneMethodDialog;
@@ -69,13 +69,6 @@ class _LoginScreenState extends State<LoginScreen> {
     if (val.isEmpty) return '';
     return '+7$val';
   }
-
-  String _methodTitle(String value) =>
-      value == 'reverse_flash_call' ? 'Обратный флеш-звонок' : 'Флеш-звонок';
-
-  String _methodDescription(String value) => value == 'reverse_flash_call'
-      ? 'Позвоните на указанный номер — вход подтвердится автоматически, код вводить не нужно.'
-      : 'Поступит короткий звонок-сброс. Код — последние 4 цифры входящего номера, трубку брать не нужно.';
 
   void _openLegal(String title, String url) {
     Navigator.of(context).push(
@@ -143,9 +136,12 @@ class _LoginScreenState extends State<LoginScreen> {
     });
     String? result;
     try {
+      final isBot = provider == 'max' || provider == 'telegram';
       result = await Navigator.of(context).push<String>(
         MaterialPageRoute(
-          builder: (_) => OAuthLoginScreen(provider: provider),
+          builder: (_) => isBot
+              ? BotLoginScreen(provider: provider)
+              : OAuthLoginScreen(provider: provider),
         ),
       );
     } catch (e) {
@@ -164,8 +160,14 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _onOAuthTap(String provider) async {
     if (_loading) return;
+    const titles = {
+      'vk': 'Вход через VK ID',
+      'yandex': 'Вход через Яндекс ID',
+      'max': 'Вход через MAX',
+      'telegram': 'Вход через Telegram',
+    };
     final accepted = await _showLegalAcceptDialog(
-      title: provider == 'vk' ? 'Вход через VK ID' : 'Вход через Яндекс ID',
+      title: titles[provider] ?? 'Вход',
     );
     if (accepted == true && mounted) {
       await _startOAuth(provider);
@@ -174,22 +176,22 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _onPhoneLoginTap() async {
     if (_loading) return;
-    final selected = await _showPhoneMethodDialog();
-    if (!mounted || selected == null) return;
-    setState(() {
-      _method = selected;
-      _showPhoneForm = true;
-      _error = '';
-    });
+    final accepted = await _showLegalAcceptDialog(
+      title: 'Вход по телефону',
+    );
+    if (accepted == true && mounted) {
+      setState(() {
+        _method = 'reverse_flash_call';
+        _showPhoneForm = true;
+        _error = '';
+      });
+    }
   }
 
   Future<void> _openMethodDialogFromBack() async {
     if (_loading) return;
-    final selected = await _showPhoneMethodDialog(prechecked: true);
-    if (!mounted || selected == null) return;
     setState(() {
-      _method = selected;
-      _showPhoneForm = true;
+      _showPhoneForm = false;
       _error = '';
     });
   }
@@ -302,125 +304,6 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Future<String?> _showPhoneMethodDialog({bool prechecked = false}) {
-    String selected = _method;
-    bool accepted = prechecked;
-    return showDialog<String>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setLocalState) => AlertDialog(
-          title: const Text('Вход по телефону'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  'Выберите способ подтверждения',
-                  style: TextStyle(fontSize: 12, color: Colors.grey),
-                ),
-                const SizedBox(height: 8),
-                _methodOption(
-                  icon: Icons.phone_forwarded,
-                  title: 'Обратный флеш-звонок',
-                  subtitle: 'Позвоните на указанный номер',
-                  selected: selected == 'reverse_flash_call',
-                  onTap: () => setLocalState(
-                    () => selected = 'reverse_flash_call',
-                  ),
-                ),
-                _methodOption(
-                  icon: Icons.phone_callback,
-                  title: 'Флеш-звонок',
-                  subtitle: 'Код — последние цифры входящего номера',
-                  selected: selected == 'flash_call',
-                  onTap: () => setLocalState(() => selected = 'flash_call'),
-                ),
-                const SizedBox(height: 4),
-                _legalAcceptance(
-                  accepted: accepted,
-                  onChanged: (v) => setLocalState(() => accepted = v ?? false),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('Отмена'),
-            ),
-            FilledButton(
-              onPressed: accepted
-                  ? () => Navigator.of(dialogContext).pop(selected)
-                  : null,
-              style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFFFF9800),
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Продолжить'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _methodOption({
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required bool selected,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: onTap,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-        margin: const EdgeInsets.only(bottom: 8),
-        decoration: BoxDecoration(
-          color: selected ? const Color(0xFFFFF3E0) : Colors.white,
-          border: Border.all(
-            color: selected ? const Color(0xFFFF9800) : const Color(0xFFECF0F1),
-            width: 2,
-          ),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, color: selected ? const Color(0xFFE65100) : Colors.grey),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.bold,
-                      color: selected
-                          ? const Color(0xFFE65100)
-                          : const Color(0xFF2C3E50),
-                    ),
-                  ),
-                  Text(
-                    subtitle,
-                    style: const TextStyle(fontSize: 11, color: Colors.grey),
-                  ),
-                ],
-              ),
-            ),
-            if (selected)
-              const Icon(Icons.check_circle, color: Color(0xFFFF9800)),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _oauthButton({
     required String label,
     required String badge,
@@ -451,10 +334,10 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
               child: Text(
                 badge,
-                style: const TextStyle(
+                style: TextStyle(
                   color: Colors.white,
                   fontWeight: FontWeight.bold,
-                  fontSize: 13,
+                  fontSize: badge.length > 2 ? 10 : 13,
                 ),
               ),
             ),
@@ -517,6 +400,12 @@ class _LoginScreenState extends State<LoginScreen> {
               color: const Color(0xFFFC3F1D),
               onTap: _loading ? null : () => _onOAuthTap('yandex'),
             ),
+            _oauthButton(
+              label: 'Войти через MAX',
+              badge: 'MAX',
+              color: const Color(0xFF0A84FF),
+              onTap: _loading ? null : () => _onOAuthTap('max'),
+            ),
             const SizedBox(height: 4),
             if (!_showPhoneForm) ...[
               OutlinedButton.icon(
@@ -570,36 +459,6 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ),
               const SizedBox(height: 10),
-              Container(
-                padding: const EdgeInsets.all(10),
-                margin: const EdgeInsets.only(bottom: 10),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF8F9FA),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Способ: ${_methodTitle(_method)}',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF2C3E50),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _methodDescription(_method),
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Colors.grey,
-                        height: 1.35,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
               FilledButton(
                 onPressed: _loading ? null : _sendCode,
                 style: FilledButton.styleFrom(
@@ -617,13 +476,13 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       )
                     : const Text(
-                        'Получить код',
+                        'Продолжить',
                         style: TextStyle(fontSize: 16),
                       ),
               ),
               TextButton(
                 onPressed: _loading ? null : _openMethodDialogFromBack,
-                child: const Text('← Назад'),
+                child: const Text('← Выбрать другой способ'),
               ),
             ],
             if (_error.isNotEmpty) ...[

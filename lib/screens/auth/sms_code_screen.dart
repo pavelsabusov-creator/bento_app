@@ -46,6 +46,7 @@ class _SmsCodeScreenState extends State<SmsCodeScreen> {
   int _pollCount = 0;
 
   bool get _isMax => widget.method == 'max_bot';
+  bool get _isReverseCall => widget.method == 'reverse_flash_call';
   bool get _isPolling =>
       widget.method == 'reverse_flash_call' || widget.method == 'mts_id';
   bool get _showCodeInput => !_isPolling || _awaitingCode;
@@ -53,7 +54,7 @@ class _SmsCodeScreenState extends State<SmsCodeScreen> {
   String get _title {
     switch (widget.method) {
       case 'reverse_flash_call':
-        return 'Обратный звонок';
+        return 'Вход по телефону';
       case 'flash_call':
         return 'Код из звонка';
       case 'pass_call':
@@ -186,6 +187,19 @@ class _SmsCodeScreenState extends State<SmsCodeScreen> {
     }
   }
 
+  Future<void> _callPhone() async {
+    final raw = widget.numberToCall.trim();
+    if (raw.isEmpty) return;
+    final number = raw.replaceAll(RegExp(r'[^\d+]'), '');
+    if (number.isEmpty) return;
+    final uri = Uri(scheme: 'tel', path: number);
+    try {
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri);
+      }
+    } catch (_) {}
+  }
+
   Future<void> _verify() async {
     setState(() {
       _error = '';
@@ -273,34 +287,74 @@ class _SmsCodeScreenState extends State<SmsCodeScreen> {
             const SizedBox(height: 20),
             Icon(_icon, size: 80, color: const Color(0xFFFF9800)),
             const SizedBox(height: 24),
-            Text(
-              _isPolling
-                  ? 'Подтверждение для\n${widget.phone}'
-                  : 'Код отправлен на\n${widget.phone}',
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 16, color: Colors.grey),
-            ),
-            const SizedBox(height: 16),
-            if (_isMax && widget.deepLink.isNotEmpty) ...[
-              FilledButton(
-                onPressed: _openMax,
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFFFF9800),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
+            if (_isReverseCall) ...[
+              const Text(
+                'Чтобы авторизоваться, нужно позвонить по номеру',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 15, color: Color(0xFF2C3E50), height: 1.4),
+              ),
+              const SizedBox(height: 10),
+              InkWell(
+                onTap: _callPhone,
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+                  child: Text(
+                    widget.numberToCall.isNotEmpty ? widget.numberToCall : '—',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFFFF9800),
+                      decoration: TextDecoration.underline,
+                    ),
+                  ),
                 ),
-                child: const Text('Открыть MAX'),
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'и сбросить звонок. Вход подтвердится автоматически.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 14, color: Color(0xFF2C3E50), height: 1.4),
               ),
               const SizedBox(height: 16),
-            ],
-            if (_isPolling && !_awaitingCode) ...[
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 12),
-                child: Center(
-                  child: CircularProgressIndicator(color: Color(0xFFFF9800)),
+              if (!_awaitingCode)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Center(
+                    child: CircularProgressIndicator(color: Color(0xFFFF9800)),
+                  ),
                 ),
+            ] else ...[
+              Text(
+                _isPolling
+                    ? 'Подтверждение для\n${widget.phone}'
+                    : 'Код отправлен на\n${widget.phone}',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 16, color: Colors.grey),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 16),
+              if (_isMax && widget.deepLink.isNotEmpty) ...[
+                FilledButton(
+                  onPressed: _openMax,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFFFF9800),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                  ),
+                  child: const Text('Открыть MAX'),
+                ),
+                const SizedBox(height: 16),
+              ],
+              if (_isPolling && !_awaitingCode) ...[
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Center(
+                    child: CircularProgressIndicator(color: Color(0xFFFF9800)),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
             ],
             if (_showCodeInput) ...[
               TextField(
@@ -345,32 +399,33 @@ class _SmsCodeScreenState extends State<SmsCodeScreen> {
                     builder: (_) => LoginScreen(
                       initialPhone: widget.phone,
                       initialAgree: widget.agree,
-                      initialMethod: widget.method,
-                      openPhoneMethodDialog: true,
+                      initialMethod: 'reverse_flash_call',
                     ),
                   ),
                 );
               },
               child: const Text('← Выбрать другой способ'),
             ),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFFF8E1),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFFFFCC80)),
-              ),
-              child: Text(
-                _awaitingCode
-                    ? '📩 Пришло SMS с кодом. Введите его ниже.'
-                    : _hint,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: Color(0xFF856404),
+            if (!_isReverseCall) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF8E1),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFFFCC80)),
+                ),
+                child: Text(
+                  _awaitingCode
+                      ? '📩 Пришло SMS с кодом. Введите его ниже.'
+                      : _hint,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF856404),
+                  ),
                 ),
               ),
-            ),
+            ],
             if (_error.isNotEmpty) ...[
               const SizedBox(height: 16),
               Container(
