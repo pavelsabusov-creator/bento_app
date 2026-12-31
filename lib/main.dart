@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'config.dart';
 import 'screens/splash_screen.dart';
 import 'services/auth_state.dart';
@@ -146,8 +145,6 @@ Future<void> main() async {
   unawaited(authState.load());
 }
 
-const String _permsIntroVersion = '3.1';
-
 Future<void> _requestAllPermissions() async {
   // 1. Уведомления
   try {
@@ -160,81 +157,6 @@ Future<void> _requestAllPermissions() async {
   try {
     await LocalNotifService.requestPermissions();
   } catch (_) {}
-}
-
-Future<void> _showPermissionsIntroIfNeeded() async {
-  SharedPreferences? prefs;
-  try {
-    prefs = await SharedPreferences.getInstance();
-    if (prefs.getString('permissions_intro_version') == _permsIntroVersion) {
-      return;   // уже показывали для этой версии
-    }
-  } catch (_) {}
-
-  final nav = SnackService.navigatorKey.currentState;
-  if (nav == null) return;
-
-  const boldBlack = TextStyle(color: Colors.black, fontWeight: FontWeight.bold);
-
-  await showDialog(
-    context: nav.context,
-    barrierDismissible: false,
-    builder: (_) => PopScope(
-      canPop: false,
-      child: AlertDialog(
-        title: const Text(
-          'Спасибо за установку!',
-          style: boldBlack,
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              RichText(
-                text: const TextSpan(
-                  style: TextStyle(color: Colors.black, fontSize: 15, height: 1.4),
-                  children: [
-                    TextSpan(
-                      text: 'Для корректной работы приложения необходимо выдать разрешение:\n\n',
-                    ),
-                    TextSpan(
-                      text: '«Разрешение на уведомления»',
-                      style: boldBlack,
-                    ),
-                    TextSpan(
-                      text: ' — чтобы получать в шторке уведомления о статусе заказа, акциях и напоминания о корзине и отзыве.',
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 20),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFFF9800),
-                  foregroundColor: Colors.black,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  textStyle: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                onPressed: () {
-                  Navigator.of(nav.context).pop();
-                  prefs?.setString('permissions_intro_version', _permsIntroVersion);
-                  _requestAllPermissions();
-                },
-                child: const Text('Дать разрешения'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
 }
 
 Future<void> _showBlockModalIfNeeded() async {
@@ -260,7 +182,7 @@ Future<void> _showBlockModalIfNeeded() async {
 
 // ⭐ Вызов модалок сразу после закрытия сплэша (без таймера) ⭐
 Future<void> _runStartupModals() async {
-  await _showPermissionsIntroIfNeeded();
+  unawaited(_requestAllPermissions());
   await _showBlockModalIfNeeded();
 }
 

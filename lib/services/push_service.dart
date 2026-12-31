@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
@@ -112,6 +114,10 @@ class PushService {
   }
 
   static Future<void> refreshToken() async {
+    if (Platform.isIOS) {
+      await refreshApnsToken();
+      return;
+    }
     try {
       final token = await FirebaseMessaging.instance.getToken();
       if (token == null || token.isEmpty) {
@@ -142,6 +148,53 @@ class PushService {
       debugPrint('PushService: FCM-токен отправлен');
     } catch (e) {
       debugPrint('PushService: ошибка отправки токена: $e');
+    }
+  }
+
+  static Future<void> refreshApnsToken() async {
+    try {
+      final phone = await AppConfig.getClientPhone();
+      if (phone == null || phone.isEmpty) {
+        debugPrint('PushService: нет телефона (не авторизован)');
+        return;
+      }
+
+      String? apnsToken = await FirebaseMessaging.instance.getAPNSToken();
+      if (apnsToken == null || apnsToken.isEmpty) {
+        try {
+          await FirebaseMessaging.instance.getToken();
+        } catch (_) {}
+        for (var i = 0; i < 5 && (apnsToken == null || apnsToken.isEmpty); i++) {
+          await Future.delayed(const Duration(seconds: 1));
+          apnsToken = await FirebaseMessaging.instance.getAPNSToken();
+        }
+      }
+      if (apnsToken == null || apnsToken.isEmpty) {
+        debugPrint('PushService: APNs-токен пустой');
+        return;
+      }
+
+      final hosts = <String>{AppConfig.apiHost};
+      for (final h in AppConfig.getAllApiHosts()) {
+        if (h.isNotEmpty) hosts.add(h);
+      }
+      for (final host in hosts) {
+        try {
+          await ApiClient.postOnHost(
+            '/api/client/fcm_token',
+            host,
+            body: {
+              'phone': phone,
+              'token': apnsToken,
+              'platform': 'ios',
+            },
+            withAuth: true,
+          );
+        } catch (_) {}
+      }
+      debugPrint('PushService: APNs-токен отправлен');
+    } catch (e) {
+      debugPrint('PushService: ошибка отправки APNs-токена: $e');
     }
   }
 }

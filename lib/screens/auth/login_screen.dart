@@ -6,9 +6,8 @@ import '../web_view_screen.dart';
 import 'oauth_login_screen.dart';
 import 'sms_code_screen.dart';
 
-// ⭐ бэнто.рф = xn--90aydp7c.xn--p1ai (punycode) ⭐
-const String _privacyUrl = 'https://xn--90aydp7c.xn--p1ai/privacy';
-const String _termsUrl = 'https://xn--90aydp7c.xn--p1ai/terms';
+const String _privacyUrl = 'https://aero51.ru/privacy';
+const String _termsUrl = 'https://aero51.ru/terms';
 
 class LoginScreen extends StatefulWidget {
   final String initialPhone;
@@ -23,7 +22,7 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final _phoneCtrl = TextEditingController();
   bool _loading = false;
-  bool _agree = false;
+  bool _showPhoneForm = false;
   String _error = '';
   String _method = 'flash_call'; // 'reverse_flash_call' | 'flash_call'
 
@@ -36,7 +35,6 @@ class _LoginScreenState extends State<LoginScreen> {
     } else if (p.length == 10) {
       _phoneCtrl.text = p;
     }
-    _agree = widget.initialAgree;
   }
 
   @override
@@ -54,6 +52,9 @@ class _LoginScreenState extends State<LoginScreen> {
     return '+7$val';
   }
 
+  String _methodTitle(String value) =>
+      value == 'reverse_flash_call' ? 'Обратный флеш-звонок' : 'Флеш-звонок';
+
   void _openLegal(String title, String url) {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -63,12 +64,6 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _sendCode() async {
-    if (!_agree) {
-      setState(() => _error =
-      'Необходимо принять Политику конфиденциальности и Пользовательское соглашение');
-      return;
-    }
-
     setState(() {
       _error = '';
       _loading = true;
@@ -82,7 +77,6 @@ class _LoginScreenState extends State<LoginScreen> {
       }
 
       final normalized = _normalizePhone(raw);
-
       final data = await AuthService.sendCode(normalized, method: _method);
       if (!mounted) return;
 
@@ -104,13 +98,13 @@ class _LoginScreenState extends State<LoginScreen> {
               deepLink: deepLink,
               numberToCall: numberToCall,
               codeLength: codeLength,
-              agree: _agree,
+              agree: true,
             ),
           ),
         );
       } else {
         setState(() =>
-        _error = data['error']?.toString() ?? 'Ошибка отправки кода');
+            _error = data['error']?.toString() ?? 'Ошибка отправки кода');
       }
     } catch (e) {
       setState(() => _error = e.toString());
@@ -120,11 +114,6 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _startOAuth(String provider) async {
-    if (!_agree) {
-      setState(() => _error =
-          'Необходимо принять Политику конфиденциальности и Пользовательское соглашение');
-      return;
-    }
     if (_loading) return;
     setState(() {
       _error = '';
@@ -149,6 +138,254 @@ class _LoginScreenState extends State<LoginScreen> {
         SnackBar(content: Text(result)),
       );
     }
+  }
+
+  Future<void> _onOAuthTap(String provider) async {
+    if (_loading) return;
+    final accepted = await _showLegalAcceptDialog(
+      title: provider == 'vk' ? 'Вход через VK ID' : 'Вход через Яндекс ID',
+    );
+    if (accepted == true && mounted) {
+      await _startOAuth(provider);
+    }
+  }
+
+  Future<void> _onPhoneLoginTap() async {
+    if (_loading) return;
+    final selected = await _showPhoneMethodDialog();
+    if (!mounted || selected == null) return;
+    setState(() {
+      _method = selected;
+      _showPhoneForm = true;
+      _error = '';
+    });
+  }
+
+  Widget _legalAcceptance({
+    required bool accepted,
+    required ValueChanged<bool?> onChanged,
+  }) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Checkbox(
+          value: accepted,
+          activeColor: const Color(0xFFFF9800),
+          onChanged: _loading ? null : onChanged,
+        ),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Text(
+                  'Я принимаю ',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+                GestureDetector(
+                  onTap: () => _openLegal(
+                    'Политика конфиденциальности',
+                    _privacyUrl,
+                  ),
+                  child: const Text(
+                    'Политику конфиденциальности',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFFFF9800),
+                      decoration: TextDecoration.underline,
+                    ),
+                  ),
+                ),
+                const Text(
+                  ' и ',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+                GestureDetector(
+                  onTap: () => _openLegal(
+                    'Пользовательское соглашение',
+                    _termsUrl,
+                  ),
+                  child: const Text(
+                    'Пользовательское соглашение',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFFFF9800),
+                      decoration: TextDecoration.underline,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<bool?> _showLegalAcceptDialog({required String title}) {
+    bool accepted = false;
+    return showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setLocalState) => AlertDialog(
+          title: Text(title),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Перед продолжением нужно принять Политику конфиденциальности и Пользовательское соглашение.',
+                  style: TextStyle(fontSize: 14, height: 1.35),
+                ),
+                const SizedBox(height: 8),
+                _legalAcceptance(
+                  accepted: accepted,
+                  onChanged: (v) => setLocalState(() => accepted = v ?? false),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: accepted
+                  ? () => Navigator.of(dialogContext).pop(true)
+                  : null,
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFFF9800),
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Продолжить'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<String?> _showPhoneMethodDialog() {
+    String selected = _method;
+    bool accepted = false;
+    return showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setLocalState) => AlertDialog(
+          title: const Text('Вход по телефону'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Выберите способ подтверждения',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+                const SizedBox(height: 8),
+                _methodOption(
+                  icon: Icons.phone_forwarded,
+                  title: 'Обратный флеш-звонок',
+                  subtitle: 'Позвоните на указанный номер',
+                  selected: selected == 'reverse_flash_call',
+                  onTap: () => setLocalState(
+                    () => selected = 'reverse_flash_call',
+                  ),
+                ),
+                _methodOption(
+                  icon: Icons.phone_callback,
+                  title: 'Флеш-звонок',
+                  subtitle: 'Код — последние цифры входящего номера',
+                  selected: selected == 'flash_call',
+                  onTap: () => setLocalState(() => selected = 'flash_call'),
+                ),
+                const SizedBox(height: 4),
+                _legalAcceptance(
+                  accepted: accepted,
+                  onChanged: (v) => setLocalState(() => accepted = v ?? false),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: accepted
+                  ? () => Navigator.of(dialogContext).pop(selected)
+                  : null,
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFFF9800),
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Продолжить'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _methodOption({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        margin: const EdgeInsets.only(bottom: 8),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFFFFF3E0) : Colors.white,
+          border: Border.all(
+            color: selected ? const Color(0xFFFF9800) : const Color(0xFFECF0F1),
+            width: 2,
+          ),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, color: selected ? const Color(0xFFE65100) : Colors.grey),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color: selected
+                          ? const Color(0xFFE65100)
+                          : const Color(0xFF2C3E50),
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  ),
+                ],
+              ),
+            ),
+            if (selected)
+              const Icon(Icons.check_circle, color: Color(0xFFFF9800)),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _oauthButton({
@@ -205,61 +442,6 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Widget _methodButton({
-    required String value,
-    required IconData icon,
-    required String title,
-    required String subtitle,
-  }) {
-    final active = _method == value;
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: _loading ? null : () => setState(() => _method = value),
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        margin: const EdgeInsets.only(bottom: 8),
-        decoration: BoxDecoration(
-          color: active ? const Color(0xFFFFF3E0) : Colors.white,
-          border: Border.all(
-            color: active ? const Color(0xFFFF9800) : const Color(0xFFECF0F1),
-            width: 2,
-          ),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, color: active ? const Color(0xFFE65100) : Colors.grey),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: active
-                          ? const Color(0xFFE65100)
-                          : const Color(0xFF2C3E50),
-                    ),
-                  ),
-                  Text(
-                    subtitle,
-                    style: const TextStyle(fontSize: 11, color: Colors.grey),
-                  ),
-                ],
-              ),
-            ),
-            if (active)
-              const Icon(Icons.check_circle, color: Color(0xFFFF9800)),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -286,153 +468,110 @@ class _LoginScreenState extends State<LoginScreen> {
               label: 'Войти через VK ID',
               badge: 'VK',
               color: const Color(0xFF0077FF),
-              onTap: _loading ? null : () => _startOAuth('vk'),
+              onTap: _loading ? null : () => _onOAuthTap('vk'),
             ),
             _oauthButton(
               label: 'Войти через Яндекс ID',
               badge: 'Я',
               color: const Color(0xFFFC3F1D),
-              onTap: _loading ? null : () => _startOAuth('yandex'),
-            ),
-            const SizedBox(height: 12),
-            const Row(
-              children: [
-                Expanded(child: Divider()),
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 8),
-                  child: Text(
-                    'Или по телефону',
-                    style: TextStyle(fontSize: 12, color: Colors.grey),
-                  ),
-                ),
-                Expanded(child: Divider()),
-              ],
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'Введите номер телефона',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              '10 цифр, без +7',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: Colors.grey),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _phoneCtrl,
-              keyboardType: TextInputType.phone,
-              inputFormatters: [
-                FilteringTextInputFormatter.digitsOnly,
-                LengthLimitingTextInputFormatter(10),
-              ],
-              decoration: const InputDecoration(
-                labelText: 'Телефон',
-                hintText: '999 123-45-67',
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.phone),
-                prefixText: '+7 ',
-                prefixStyle: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFFFF9800),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            const Text(
-              'Выберите способ подтверждения',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF2C3E50),
-              ),
-            ),
-            const SizedBox(height: 10),
-            _methodButton(
-              value: 'reverse_flash_call',
-              icon: Icons.phone_forwarded,
-              title: 'Обратный флеш-звонок',
-              subtitle: 'Позвоните на указанный номер',
-            ),
-            _methodButton(
-              value: 'flash_call',
-              icon: Icons.phone_callback,
-              title: 'Флеш-звонок',
-              subtitle: 'Код — последние цифры входящего номера',
+              onTap: _loading ? null : () => _onOAuthTap('yandex'),
             ),
             const SizedBox(height: 4),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Checkbox(
-                  value: _agree,
-                  activeColor: const Color(0xFFFF9800),
-                  onChanged: _loading
-                      ? null
-                      : (v) => setState(() => _agree = v ?? false),
+            if (!_showPhoneForm) ...[
+              OutlinedButton.icon(
+                onPressed: _loading ? null : _onPhoneLoginTap,
+                icon: const Icon(Icons.phone_android),
+                label: const Text(
+                  'Вход по телефону',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                 ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Wrap(
-                      children: [
-                        const Text('Я принимаю ',
-                            style: TextStyle(fontSize: 12, color: Colors.grey)),
-                        GestureDetector(
-                          onTap: () => _openLegal(
-                              'Политика конфиденциальности', _privacyUrl),
-                          child: const Text(
-                            'Политику конфиденциальности',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFFFF9800),
-                              decoration: TextDecoration.underline,
-                            ),
-                          ),
-                        ),
-                        const Text(' и ',
-                            style: TextStyle(fontSize: 12, color: Colors.grey)),
-                        GestureDetector(
-                          onTap: () => _openLegal(
-                              'Пользовательское соглашение', _termsUrl),
-                          child: const Text(
-                            'Пользовательское соглашение',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFFFF9800),
-                              decoration: TextDecoration.underline,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFFF9800),
+                  side: const BorderSide(color: Color(0xFFFF9800), width: 1.5),
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            FilledButton(
-              onPressed: _loading ? null : _sendCode,
-              style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFFFF9800),
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 16),
               ),
-              child: _loading
-                  ? const SizedBox(
-                height: 20,
-                width: 20,
-                child: CircularProgressIndicator(
-                  color: Colors.white,
-                  strokeWidth: 2,
+            ] else ...[
+              const SizedBox(height: 6),
+              const Text(
+                'Введите номер телефона',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                '10 цифр, без +7',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: _phoneCtrl,
+                keyboardType: TextInputType.phone,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(10),
+                ],
+                decoration: const InputDecoration(
+                  labelText: 'Телефон',
+                  hintText: '999 123-45-67',
+                  border: OutlineInputBorder(),
+                  prefixIcon: Icon(Icons.phone),
+                  prefixText: '+7 ',
+                  prefixStyle: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFFFF9800),
+                  ),
                 ),
-              )
-                  : const Text('Получить код', style: TextStyle(fontSize: 16)),
-            ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  const Icon(Icons.sms_outlined, size: 18, color: Colors.grey),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Способ: ${_methodTitle(_method)}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF2C3E50),
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _loading ? null : _onPhoneLoginTap,
+                    child: const Text('Изменить'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              FilledButton(
+                onPressed: _loading ? null : _sendCode,
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFFFF9800),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                ),
+                child: _loading
+                    ? const SizedBox(
+                        height: 20,
+                        width: 20,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : const Text(
+                        'Получить код',
+                        style: TextStyle(fontSize: 16),
+                      ),
+              ),
+            ],
             if (_error.isNotEmpty) ...[
               const SizedBox(height: 16),
               Container(
@@ -442,8 +581,10 @@ class _LoginScreenState extends State<LoginScreen> {
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: Colors.red),
                 ),
-                child:
-                Text(_error, style: TextStyle(color: Colors.red.shade900)),
+                child: Text(
+                  _error,
+                  style: TextStyle(color: Colors.red.shade900),
+                ),
               ),
             ],
           ],

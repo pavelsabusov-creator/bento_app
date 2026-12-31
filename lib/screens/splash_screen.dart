@@ -232,27 +232,24 @@ class _SplashScreenState extends State<SplashScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final status = context.watch<SiteStatusService>();
-
     if (_noConnection) {
-      return _noConnectionScreen(status);
+      return _noConnectionScreen(context.watch<SiteStatusService>());
     }
 
-    final siteName = status.siteName.isNotEmpty ? status.siteName : 'Бэнто';
-    return Scaffold(
-      backgroundColor: const Color(0xFFFF9800),
+    return const Scaffold(
+      backgroundColor: Color(0xFFFF9800),
       body: Center(
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
+          padding: EdgeInsets.symmetric(horizontal: 24),
           child: Text(
-            siteName,
+            'Бэнто — суши и роллы',
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 36,
+            style: TextStyle(
+              fontSize: 32,
               fontWeight: FontWeight.bold,
               color: Colors.white,
-              letterSpacing: 1.5,
-              height: 1.3,
+              letterSpacing: 1.2,
+              height: 1.25,
             ),
           ),
         ),
