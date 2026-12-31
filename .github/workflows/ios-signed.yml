@@ -89,6 +89,8 @@ jobs:
           cp "$XCENT" "$APP/archived-expanded-entitlements.xcent"
           cp "$XCENT" "$ARCHIVE/archived-expanded-entitlements.xcent"
           cp "$XCENT" "$ARCHIVE/Products/Applications/archived-expanded-entitlements.xcent"
+          codesign --force --sign - --deep --entitlements "$XCENT" "$APP"
+          codesign -d --entitlements :- "$APP" 2>/dev/null | grep -q '<key>aps-environment</key>'
           echo "Archive APNs entitlement files:"
           find "$ARCHIVE" -maxdepth 4 -iname '*entitlement*' -o -iname '*.xcent'
 
