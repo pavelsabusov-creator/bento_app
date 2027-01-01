@@ -1322,9 +1322,19 @@ class CheckoutState extends ChangeNotifier {
   bool get checkoutDisabled =>
       personsInvalid || clientBlocked || noTimeAvailable || _blockMessage != null;
 
+  static const int _blockButtonMaxLength = 40;
+  static const String _longBlockButtonText =
+      '🚫 Сайт временно не работает. Позвоните в кафе';
+
   String get checkoutBtnText {
     final msg = _blockMessage;
-    if (msg != null) return '🚫 $msg';
+    if (msg != null) {
+      final normalized = msg.trim().replaceAll(RegExp(r'\s+'), ' ');
+      if (normalized.length > _blockButtonMaxLength) {
+        return _longBlockButtonText;
+      }
+      return '🚫 $msg';
+    }
     if (clientBlocked) return '🚫 Клиент заблокирован на сайте';
     if (noTimeAvailable) {
       return '❌ Нет доступного времени для заказа\n(заведение закрывается)';
@@ -1641,7 +1651,7 @@ class CheckoutState extends ChangeNotifier {
       try {
         await SiteStatusService.instance.load();
       } catch (_) {}
-      final blockMsg = SiteStatusService.instance.currentBlockMessage;
+      final blockMsg = SiteStatusService.instance.currentNotificationMessage;
       if (blockMsg != null) {
         submitting = false;
         notifyListeners();

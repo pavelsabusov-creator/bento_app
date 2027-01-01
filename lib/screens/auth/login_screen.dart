@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
+import '../../config.dart';
+import '../../services/city_service.dart';
+import '../../widgets/city_picker_modal.dart';
 import '../web_view_screen.dart';
 import 'bot_login_screen.dart';
 import 'oauth_login_screen.dart';
@@ -23,6 +27,29 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   bool _loading = false;
   String _error = '';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _showFirstLaunchCityPicker();
+    });
+  }
+
+  Future<void> _showFirstLaunchCityPicker() async {
+    final cityService = context.read<CityService>();
+    if (cityService.currentCityId.isNotEmpty) return;
+    if (APP_CITIES.isEmpty) {
+      try {
+        await cityService.loadBranches();
+      } catch (e) {
+        debugPrint('LoginScreen: loadBranches error: $e');
+      }
+    }
+    if (!mounted) return;
+    if (cityService.currentCityId.isNotEmpty || APP_CITIES.isEmpty) return;
+    await CityPickerModal.show(context, allowClose: false);
+  }
 
   void _openLegal(String title, String url) {
     Navigator.of(context).push(

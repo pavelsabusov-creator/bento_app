@@ -93,7 +93,7 @@ class CityPickerScreen extends StatelessWidget {
       attempts++;
     }
 
-    final msg = siteStatus.consumeBlockModal();
+    final msg = siteStatus.consumeBlockModal(forceCurrent: true);
     if (msg == null || msg.isEmpty) return;
     if (!context.mounted) return;
     await showDialog(

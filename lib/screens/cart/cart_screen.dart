@@ -249,7 +249,7 @@ class _CartScreenState extends State<CartScreen> {
     await siteStatus.refreshAndCheck();
     if (!mounted) return;
 
-    final blockMsg = siteStatus.currentBlockMessage;
+    final blockMsg = siteStatus.currentNotificationMessage;
     if (blockMsg != null) {
       if (!mounted) return;
       await showDialog(

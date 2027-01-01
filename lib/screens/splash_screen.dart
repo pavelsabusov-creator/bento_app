@@ -16,8 +16,8 @@ import '../services/reminder_service.dart';
 import '../services/ws_service.dart';
 import '../services/update_service.dart';
 import '../widgets/update_dialog.dart';
+import '../widgets/city_picker_modal.dart';
 import 'auth/login_screen.dart';
-import 'city/city_picker_screen.dart';
 import 'main_shell.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -150,6 +150,8 @@ class _SplashScreenState extends State<SplashScreen> {
     final client = authState.client;
     if (client != null) {
       unawaited(ReminderService.checkReviewReminders());
+    } else {
+      unawaited(ReminderService.cancelAll());
     }
 
     // ⭐ ШАГ 2.5: Проверка обновлений ⭐
@@ -160,25 +162,29 @@ class _SplashScreenState extends State<SplashScreen> {
     await _checkForUpdates();
     if (!mounted) return;
 
-    // ⭐ ШАГ 3: ВЫБОР ГОРОДА (только если НЕ авторизован И есть >1 филиала) ⭐
-    if (client == null && APP_CITIES.length > 1) {
+    // ⭐ ШАГ 3: ВЫБОР ГОРОДА НА ПЕРВОМ ЗАПУСКЕ ⭐
+    // Город не выбирается автоматически: показываем модалку без выбранного
+    // города, пока клиент сам не выберет филиал.
+    final cityService = context.read<CityService>();
+    if (APP_CITIES.isEmpty) {
+      try {
+        await cityService.loadBranches();
+      } catch (e) {
+        debugPrint('SPLASH: loadBranches error: $e');
+      }
+      if (!mounted) return;
+    }
+    // Если пользователь ещё не авторизован, выбор города показываем уже
+    // поверх экрана входа (LoginScreen), а не на сплэше.
+    if (client != null &&
+        cityService.currentCityId.isEmpty &&
+        APP_CITIES.isNotEmpty) {
       setState(() {
         _status = 'Выбор города...';
         _progress = 0.7;
       });
-      final picked = await Navigator.of(context).push<AppCity>(
-        MaterialPageRoute(
-          builder: (_) => const CityPickerScreen(popOnSelect: true),
-        ),
-      );
+      await CityPickerModal.show(context, allowClose: false);
       if (!mounted) return;
-      if (picked != null) {
-        try {
-          await context.read<CityService>().selectCity(picked);
-        } catch (e) {
-          debugPrint('SPLASH: selectCity error: $e');
-        }
-      }
     }
 
     // ⭐ ШАГ 4: Открываем UI ⭐

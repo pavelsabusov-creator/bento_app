@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 
+import '../config.dart';
 import 'auth_service.dart';
 import 'snack_service.dart';
 import '../screens/auth/login_screen.dart';
@@ -36,17 +37,26 @@ class AuthState extends ChangeNotifier {
   Future<void> refresh() async {
     loading = true;
     notifyListeners();
+    final wasActive = await AppConfig.isAuthActive();
     try {
       final me = await AuthService.checkMe();
       client = me;
 
-      // ⭐ Если клиент авторизован — обновляем FCM-токен и напоминания об отзыве ⭐
+      // ⭐ Пуши и напоминания — только для авторизованного клиента ⭐
       if (me != null) {
+        await AppConfig.setAuthActive(true);
         PushService.refreshToken();
         ReminderService.checkReviewReminders();
+      } else {
+        await AppConfig.setAuthActive(false);
+        await ReminderService.cancelAll();
+        if (wasActive) await PushService.clearOnLogout();
       }
     } catch (_) {
       client = null;
+      await AppConfig.setAuthActive(false);
+      await ReminderService.cancelAll();
+      if (wasActive) await PushService.clearOnLogout();
     } finally {
       loading = false;
       notifyListeners();
@@ -71,21 +81,30 @@ class AuthState extends ChangeNotifier {
   }
 
   /// Устанавливает клиента вручную (после логина/регистрации).
-  void setClient(Map<String, dynamic>? c) {
+  Future<void> setClient(Map<String, dynamic>? c) async {
     client = c;
     notifyListeners();
 
-    // ⭐ Отправляем FCM-токен сразу после логина
-    //    (на случай, если при старте приложения ещё не были авторизованы)
     if (c != null) {
-      PushService.refreshToken();
-      ReminderService.checkReviewReminders();
+      await AppConfig.setAuthActive(true);
+      // ⭐ Отправляем FCM-токен сразу после логина
+      await PushService.refreshToken();
+      await ReminderService.checkReviewReminders();
+    } else {
+      await AppConfig.setAuthActive(false);
+      await ReminderService.cancelAll();
+      await PushService.clearOnLogout();
     }
   }
 
 
   /// Выход.
-    Future<void> logout() async {
+  Future<void> logout() async {
+    await AppConfig.setAuthActive(false);
+    await ReminderService.cancelAll();
+    try {
+      await PushService.clearOnLogout();
+    } catch (_) {}
     await AuthService.logout();
     client = null;
     notifyListeners();

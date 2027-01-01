@@ -23,7 +23,12 @@ class SiteStatusService extends ChangeNotifier {
   String? _pendingBlockModal;
   String? _lastShownBlockMessage;
   bool _blockModalShownInSession = false; // ⭐ окно блокировки показываем 1 раз за запуск приложения ⭐
+  bool _autoTechWorks = false;
 
+  static const String vpsAutoTechReason =
+      'Технические работы. Позвоните нам!';
+
+  /// Короткий текст для кнопки «Оформить» — оставляем как было.
   String? get currentBlockMessage {
     if (!isWorkingNow) {
       if (todayWorkingHours.isEmpty || todayWorkingHours == 'Режим работы не указан') {
@@ -43,9 +48,48 @@ class SiteStatusService extends ChangeNotifier {
     return null;
   }
 
-  String? consumeBlockModal() {
-    final m = _pendingBlockModal;
-    debugPrint('[SiteStatus] consumeBlockModal() → ${m != null ? "«$m»" : "null"}');
+  String? _notificationWithPhone(String reason) {
+    final text = reason.trim();
+    final p = phone.trim();
+    if (p.isEmpty) return text;
+    return '$text\n\n'
+        'Сделать заказ или узнать статус заказа можно по телефону $p';
+  }
+
+  String _techWorksNotification() {
+    final p = phone.trim();
+    final phoneLine = p.isEmpty
+        ? ''
+        : '\n\nСделать заказ или узнать статус заказа можно по телефону $p';
+    return 'Ведутся технические работы!\n'
+        'Приносим извинения за возможные неудобства!'
+        '$phoneLine';
+  }
+
+  /// Полный текст для уведомлений (модалок), как на сайте.
+  /// Ручной текст блокировки из CRM сохраняется полностью и дополняется телефоном.
+  String? get currentNotificationMessage {
+    if (!isWorkingNow) return currentBlockMessage;
+    if (kassaBlocked) {
+      final reason = kassaReason.trim();
+      final isAutoTech = _autoTechWorks || reason == vpsAutoTechReason;
+      if (isAutoTech) return _techWorksNotification();
+      return _notificationWithPhone(
+          reason.isNotEmpty ? reason : 'Ведутся технические работы');
+    }
+    if (siteClosed) {
+      final reason = siteClosedReason.trim();
+      return _notificationWithPhone(
+          reason.isNotEmpty ? reason : 'Заведение закрыто');
+    }
+    return null;
+  }
+
+  String? consumeBlockModal({bool forceCurrent = false}) {
+    // ⭐ При смене города показываем актуальное предупреждение даже если
+    //    окно уже показывалось при запуске приложения ⭐
+    final m = forceCurrent ? currentNotificationMessage : _pendingBlockModal;
+    debugPrint('[SiteStatus] consumeBlockModal(force=$forceCurrent) → ${m != null ? "«$m»" : "null"}');
     _pendingBlockModal = null;
     if (m != null && m.isNotEmpty) {
       _blockModalShownInSession = true;
@@ -141,12 +185,15 @@ loading = true;
 
           address = _parseJson(settings['address']);
 
-          // ⭐ Сохраняем город из базы (для фильтра пушей) ⭐
+          // ⭐ Сохраняем город из базы (для фильтра пушей), только если город выбран ⭐
           final serverCity = (address['city'] ?? '').toString().trim();
           if (serverCity.isNotEmpty) {
             try {
               final prefs = await SharedPreferences.getInstance();
-              await prefs.setString(AppConfig.prefsCityNameKey, serverCity);
+              final cityId = (prefs.get(AppConfig.prefsCityIdKey) ?? '').toString().trim();
+              if (cityId.isNotEmpty) {
+                await prefs.setString(AppConfig.prefsCityNameKey, serverCity);
+              }
             } catch (_) {}
           }
 
@@ -166,7 +213,10 @@ loading = true;
           final reason = status['reason']?.toString() ?? '';
           final siteStatus = status['site_status']?.toString() ?? '';
 
-          final isTechWork = reason.toLowerCase().contains('технические') ||
+          // Как на сайте: стандартное уведомление о техработах — только
+          // для авто-причины VPS или статусов unknown/error.
+          // Любой произвольный текст из CRM сохраняем полностью.
+          final isTechWork = reason == vpsAutoTechReason ||
               siteStatus == 'unknown' ||
               siteStatus == 'error';
 
@@ -175,16 +225,19 @@ loading = true;
             kassaReason = reason.isNotEmpty ? reason : 'Ведутся технические работы';
             siteClosed = false;
             siteClosedReason = '';
+            _autoTechWorks = true;
           } else if (!isOpen) {
             siteClosed = true;
             siteClosedReason = reason.isNotEmpty ? reason : 'Заведение закрыто';
             kassaBlocked = false;
             kassaReason = '';
+            _autoTechWorks = false;
           } else {
             siteClosed = false;
             siteClosedReason = '';
             kassaBlocked = false;
             kassaReason = '';
+            _autoTechWorks = false;
           }
         }
       } catch (e) {
@@ -222,7 +275,7 @@ loading = true;
 
       initialized = true;
     } finally {
-      final msg = currentBlockMessage;
+      final msg = currentNotificationMessage;
       debugPrint('DEBUG load(): siteClosed=$siteClosed kassaBlocked=$kassaBlocked isWorkingNow=$isWorkingNow todayWorkingHours=$todayWorkingHours msg=$msg');
       if (msg != null) {
       debugPrint('[SiteStatus] load() msg=«$msg» last=«$_lastShownBlockMessage»');

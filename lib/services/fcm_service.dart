@@ -20,6 +20,10 @@ class FcmService {
   static String? get currentToken => _currentToken;
 
   static Future<void> init({required String phone}) async {
+    if (!await AppConfig.isAuthActive()) {
+      debugPrint('FcmService: не авторизован — инициализация отложена');
+      return;
+    }
     _lastPhone = phone;
     if (Platform.isIOS) {
       // На iOS храним именно APNs-токен в отдельной колонке apns_token.
@@ -44,6 +48,7 @@ class FcmService {
 
       _messaging.onTokenRefresh.listen((newToken) async {
         debugPrint('FCM token refreshed: $newToken');
+        if (!await AppConfig.isAuthActive()) return;
         _currentToken = newToken;
         await _saveTokenLocally(newToken);
         if (_lastPhone != null) {
@@ -51,12 +56,14 @@ class FcmService {
         }
       });
 
-      FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+      FirebaseMessaging.onMessage.listen((RemoteMessage message) async {
+        if (!await AppConfig.isAuthActive()) return;
         debugPrint('FCM onMessage: ${message.notification?.title} / ${message.notification?.body}');
         debugPrint('FCM data: ${message.data}');
       });
 
-      FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
+      FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) async {
+        if (!await AppConfig.isAuthActive()) return;
         debugPrint('FCM opened from background: ${message.data}');
       });
     } catch (e) {
@@ -67,6 +74,7 @@ class FcmService {
   /// ⭐ Повторно отправить сохранённый токен на все VPS.
   /// Вызывать после смены города или при старте.
   static Future<void> resendToAllServers() async {
+    if (!await AppConfig.isAuthActive()) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       _currentToken ??= prefs.getString(AppConfig.prefsFcmTokenKey);
@@ -90,6 +98,7 @@ class FcmService {
     required String phone,
     required String token,
   }) async {
+    if (!await AppConfig.isAuthActive()) return;
     final hosts = <String>{};
     if (AppConfig.apiHost.isNotEmpty) hosts.add(AppConfig.apiHost);
     hosts.addAll(AppConfig.getAllApiHosts());

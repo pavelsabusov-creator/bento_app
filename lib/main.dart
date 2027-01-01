@@ -74,6 +74,9 @@ Future<void> main() async {
 
   // ⭐ КОЛБЭК СМЕНЫ ГОРОДА ⭐
   CityService.addOnCityChanged(() async {
+    // Сначала убираем напоминания старого города, затем планируем для нового.
+    unawaited(ReminderService.onCityChanged());
+    try { unawaited(PushService.refreshToken()); } catch (_) {}
     try { await siteStatus.load(); } catch (e) { debugPrint('[city changed] SiteStatus error: $e'); }
     try { WsService.instance.reconnect(); } catch (e) { debugPrint('[city changed] WS error: $e'); }
     try { CatalogService.instance.reload(); } catch (e) { debugPrint('[city changed] Catalog error: $e'); }
@@ -135,7 +138,6 @@ Future<void> main() async {
   unawaited(siteStatus.load());                   // настройки/статус/часы
   unawaited(PushService.init());                  // FCM
   unawaited(ReminderService.init());
-  ReminderService.checkReviewReminders();
   unawaited(checkoutState.init());                // бонусы/адреса/статус
   unawaited(siteStatus.loadAllCitiesPhones());
   WsService.instance.connect();

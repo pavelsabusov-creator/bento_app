@@ -31,6 +31,26 @@ class AppConfig {
   static const String prefsJwtTokenKey = 'jwt_token';
   static const String prefsClientPhoneKey = 'client_phone';
   static const String prefsFcmTokenKey = 'fcm_token';
+  static const String prefsAuthActiveKey = 'auth_active';
+
+  static Future<void> setAuthActive(bool active) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(prefsAuthActiveKey, active);
+    } catch (_) {}
+  }
+
+  static Future<bool> isAuthActive() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool(prefsAuthActiveKey) != true) return false;
+      final cookie = prefs.getString(prefsSessionCookieKey) ?? '';
+      final jwt = prefs.getString(prefsJwtTokenKey) ?? '';
+      return cookie.isNotEmpty || jwt.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
 
   static String get apiUrl => apiHost;
 

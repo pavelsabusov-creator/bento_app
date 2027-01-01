@@ -155,11 +155,6 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
                       style: TextStyle(fontSize: 16),
                     ),
             ),
-            const SizedBox(height: 8),
-            TextButton(
-              onPressed: _loading ? null : () => Navigator.of(context).pop(),
-              child: const Text('← Выбрать другой способ'),
-            ),
             if (_error.isNotEmpty) ...[
               const SizedBox(height: 16),
               Container(

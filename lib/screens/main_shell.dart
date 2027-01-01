@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../config.dart';
+import '../services/auth_state.dart';
 import '../services/cart_service.dart';
 import '../services/city_service.dart';
 import '../services/notification_navigation.dart';
 import '../services/site_status_service.dart';
+import '../widgets/app_block_alert_dialog.dart';
 import 'catalog/catalog_screen.dart';
 import 'cart/cart_screen.dart';
 import 'reviews/reviews_screen.dart';
@@ -35,6 +38,31 @@ class MainShellState extends State<MainShell> {
   void initState() {
     super.initState();
     NotificationNavigation.registerHandler(_handleNotificationTarget);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _showBlockModalAfterLogin();
+    });
+  }
+
+  /// Предупреждение о закрытом заведении показываем только после входа.
+  Future<void> _showBlockModalAfterLogin() async {
+    if (!mounted) return;
+    if (!context.read<AuthState>().isAuthenticated) return;
+    if (AppConfig.getCurrentCity() == null) return;
+
+    final status = context.read<SiteStatusService>();
+    var attempts = 0;
+    while (status.loading && attempts < 30 && mounted) {
+      await Future.delayed(const Duration(milliseconds: 100));
+      attempts++;
+    }
+    if (!mounted) return;
+    final msg = status.consumeBlockModal();
+    if (msg == null || msg.isEmpty) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AppBlockAlertDialog(message: msg),
+    );
   }
 
   @override

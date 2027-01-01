@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -64,17 +65,36 @@ class _BotLoginScreenState extends State<BotLoginScreen>
 
   String _digits(String s) => s.replaceAll(RegExp(r'\D'), '');
 
-  Future<bool> _isMaxInstalled() async {
-    try {
-      return await canLaunchUrl(Uri.parse('max://'));
-    } catch (_) {
-      return false;
+  String _toMaxAppLink(String link) {
+    final uri = Uri.tryParse(link.trim());
+    if (uri == null) return '';
+    final host = uri.host.toLowerCase();
+    if ((uri.scheme == 'https' || uri.scheme == 'http') &&
+        (host == 'max.ru' || host.endsWith('.max.ru'))) {
+      return uri.replace(scheme: 'max').toString();
     }
+    return '';
   }
 
   Future<bool> _openExternal(String link) async {
-    final uri = Uri.tryParse(link.trim());
+    final raw = link.trim();
+    final uri = Uri.tryParse(raw);
     if (uri == null) return false;
+
+    // На мобильных сначала пробуем открыть MAX его схемой max://max.ru/...
+    // Официальная HTTPS-ссылка остаётся запасным вариантом.
+    if (Platform.isAndroid || Platform.isIOS) {
+      final appLink = _toMaxAppLink(raw);
+      final appUri = appLink.isNotEmpty ? Uri.tryParse(appLink) : null;
+      if (appUri != null) {
+        try {
+          if (await launchUrl(appUri, mode: LaunchMode.externalApplication)) {
+            return true;
+          }
+        } catch (_) {}
+      }
+    }
+
     try {
       return await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {
@@ -107,24 +127,14 @@ class _BotLoginScreenState extends State<BotLoginScreen>
       _phone = '';
       _phoneAfterBotStart = false;
 
-      final installed = await _isMaxInstalled();
-      if (!mounted) return;
-
-      if (!installed) {
-        setState(() {
-          _step = 'phone';
-          _hint = 'Приложение MAX не найдено. Введите номер телефона.';
-          _loading = false;
-        });
-        return;
-      }
-
       setState(() {
         _step = 'wait';
         _hint = 'Открываем MAX…';
         _loading = false;
       });
 
+      // Не проверяем max:// — на Android/iOS эта проверка даёт ложное
+      // «приложение не найдено». Открываем официальный https-диплинк MAX.
       final opened = await _openExternal(_deepLink);
       if (!mounted) return;
       if (!opened) {
@@ -135,7 +145,9 @@ class _BotLoginScreenState extends State<BotLoginScreen>
         });
         return;
       }
-      _hint = 'Запустите бота в MAX — вход подтвердится автоматически.';
+      setState(() {
+        _hint = 'Запустите бота в MAX — вход подтвердится автоматически.';
+      });
       _startPolling();
     } catch (e) {
       if (!mounted) return;

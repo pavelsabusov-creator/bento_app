@@ -10,7 +10,6 @@ import '../../services/auth_state.dart';
 import '../../services/checkout_state.dart';
 import '../../services/fcm_service.dart';
 import '../main_shell.dart';
-import 'login_screen.dart';
 import 'register_screen.dart';
 
 class SmsCodeScreen extends StatefulWidget {
@@ -391,17 +390,6 @@ class _SmsCodeScreenState extends State<SmsCodeScreen> {
                     : const Text('Войти', style: TextStyle(fontSize: 16)),
               ),
             ],
-            const SizedBox(height: 12),
-            TextButton(
-              onPressed: () {
-                Navigator.of(context).pushReplacement(
-                  MaterialPageRoute(
-                    builder: (_) => const LoginScreen(),
-                  ),
-                );
-              },
-              child: const Text('← Выбрать другой способ'),
-            ),
             if (!_isReverseCall) ...[
               const SizedBox(height: 12),
               Container(

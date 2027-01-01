@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../config.dart';
+import '../services/auth_state.dart';
 import '../services/cart_service.dart';
 import '../services/city_service.dart';
 import '../services/site_status_service.dart';
@@ -10,13 +12,18 @@ import 'app_block_alert_dialog.dart';
 
 /// ⭐ Красивая модалка выбора города (как модификаторы/акции) ⭐
 class CityPickerModal extends StatelessWidget {
-  const CityPickerModal({super.key});
+  final bool allowClose;
 
-  static Future<bool> show(BuildContext context) async {
+  const CityPickerModal({super.key, this.allowClose = true});
+
+  static Future<bool> show(
+    BuildContext context, {
+    bool allowClose = true,
+  }) async {
     final result = await showDialog<bool>(
       context: context,
-      barrierDismissible: true,
-      builder: (_) => const CityPickerModal(),
+      barrierDismissible: allowClose,
+      builder: (_) => CityPickerModal(allowClose: allowClose),
     );
     return result ?? false;
   }
@@ -61,34 +68,44 @@ class CityPickerModal extends StatelessWidget {
       if (confirmed != true) return;
       await cart.clear();
     }
-
-    final changed = await cityService.selectCity(city);
     if (!context.mounted) return;
 
-    if (!changed) {
-      Navigator.of(context).pop(false);
-      return;
-    }
-
-    debugPrint('[CityPicker] BEFORE pop(true)');
+    // Состояние и apiHost меняются сразу; сетевые перезагрузки идут в фоне,
+    // поэтому модалка закрывается с первого нажатия и не ждёт сеть.
+    final isAuthenticated = context.read<AuthState>().isAuthenticated;
+    unawaited(cityService.selectCity(city));
     Navigator.of(context).pop(true);
-    debugPrint('[CityPicker] AFTER pop(true), scheduling timer');
 
-    Future.delayed(const Duration(milliseconds: 800), () {
-      debugPrint('[CityPicker] TIMER FIRED, calling showCityChangedBlockModal');
-      showCityChangedBlockModal();
-    });
-    debugPrint('[CityPicker] TIMER SCHEDULED');
+    // До входа предупреждение о закрытом заведении не показываем: оно
+    // появится уже после успешной авторизации (MainShell).
+    if (isAuthenticated) {
+      Future.delayed(const Duration(milliseconds: 400), () {
+        debugPrint('[CityPicker] TIMER FIRED, calling showCityChangedBlockModal');
+        unawaited(showCityChangedBlockModal());
+      });
+      debugPrint('[CityPicker] pop(true), block modal scheduled');
+    } else {
+      debugPrint('[CityPicker] pop(true), block modal deferred until login');
+    }
   }
 
   /// ⭐ Показывает модалку блокировки после смены города
   /// (если заведение/касса в новом городе заблокированы).
-  void showCityChangedBlockModal() {
+  Future<void> showCityChangedBlockModal() async {
+    final status = SiteStatusService.instance;
+    // Ждём завершения перезагрузки статуса нового города, чтобы не показать старый.
+    await Future.delayed(const Duration(milliseconds: 200));
+    var attempts = 0;
+    while (status.loading && attempts < 50) {
+      await Future.delayed(const Duration(milliseconds: 100));
+      attempts++;
+    }
+
     final nav = SnackService.navigatorKey.currentState;
-    if (nav == null) return;
-    final msg = SiteStatusService.instance.consumeBlockModal();
+    if (nav == null || !nav.mounted) return;
+    final msg = status.consumeBlockModal(forceCurrent: true);
     if (msg == null || msg.isEmpty) return;
-    showDialog<void>(
+    await showDialog<void>(
       context: nav.context,
       builder: (_) => AppBlockAlertDialog(message: msg),
     );
@@ -96,84 +113,90 @@ class CityPickerModal extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final currentHost = AppConfig.apiHost;
+    final currentCityId = context.read<CityService>().currentCityId;
 
-    return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      backgroundColor: Colors.transparent,
-      child: Container(
-        constraints: BoxConstraints(
-          maxWidth: 420,
-          maxHeight: MediaQuery.of(context).size.height * 0.85,
-        ),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.2),
-              blurRadius: 24,
-              offset: const Offset(0, 8),
-            ),
-          ],
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Заголовок
-            Container(
-              padding: const EdgeInsets.fromLTRB(20, 18, 8, 18),
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [Color(0xFFFF9800), Color(0xFFF57C00)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    return PopScope(
+      canPop: allowClose,
+      child: Dialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        backgroundColor: Colors.transparent,
+        child: Container(
+          constraints: BoxConstraints(
+            maxWidth: 420,
+            maxHeight: MediaQuery.of(context).size.height * 0.85,
+          ),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.2),
+                blurRadius: 24,
+                offset: const Offset(0, 8),
               ),
-              child: Row(
-                children: [
-                  const Icon(Icons.location_city, color: Colors.white, size: 22),
-                  const SizedBox(width: 10),
-                  const Expanded(
-                    child: Text(
-                      'Выбор города',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Заголовок
+              Container(
+                padding: const EdgeInsets.fromLTRB(20, 18, 8, 18),
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [Color(0xFFFF9800), Color(0xFFF57C00)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.location_city, color: Colors.white, size: 22),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Text(
+                        'Выбор города',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
                       ),
                     ),
-                  ),
-                  IconButton(
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                    icon: const Icon(Icons.close, color: Colors.white, size: 22),
-                    onPressed: () => Navigator.of(context).pop(false),
-                  ),
-                ],
+                    if (allowClose)
+                      IconButton(
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                        icon: const Icon(Icons.close, color: Colors.white, size: 22),
+                        onPressed: () => Navigator.of(context).pop(false),
+                      )
+                    else
+                      const SizedBox(width: 32),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            // Список городов — карточки
-            Flexible(
-              child: ListView.separated(
-                shrinkWrap: true,
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                itemCount: APP_CITIES.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 10),
-                itemBuilder: (context, i) {
-                  final city = APP_CITIES[i];
-                  final isCurrent = (currentHost == city.apiUrl);
-                  return _CityCard(
-                    city: city,
-                    isCurrent: isCurrent,
-                    onTap: isCurrent ? null : () => _selectCity(context, city),
-                  );
-                },
+              const SizedBox(height: 8),
+              // Список городов — карточки
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                  itemCount: APP_CITIES.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 10),
+                  itemBuilder: (context, i) {
+                    final city = APP_CITIES[i];
+                    final isCurrent = currentCityId.isNotEmpty && currentCityId == city.id;
+                    return _CityCard(
+                      city: city,
+                      isCurrent: isCurrent,
+                      onTap: isCurrent ? null : () => _selectCity(context, city),
+                    );
+                  },
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

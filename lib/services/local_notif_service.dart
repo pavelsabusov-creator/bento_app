@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
+import '../config.dart';
 import 'notification_navigation.dart';
 
 class LocalNotifService {
@@ -71,8 +72,14 @@ class LocalNotifService {
   }
 
   static void _handlePayload(String? payload) {
-    if (payload == null || payload.trim().isEmpty) return;
-    NotificationNavigation.open(payload.trim());
+    final value = payload?.trim() ?? '';
+    if (value.isEmpty) return;
+    unawaited(_openPayloadIfAuthorized(value));
+  }
+
+  static Future<void> _openPayloadIfAuthorized(String payload) async {
+    if (!await AppConfig.isAuthActive()) return;
+    NotificationNavigation.open(payload);
   }
 
   /// Запрашивает разрешение на уведомления ПОСЛЕ первого кадра (не до runApp!).
@@ -109,6 +116,10 @@ class LocalNotifService {
     String? payload,
   }) async {
     try {
+      if (!await AppConfig.isAuthActive()) {
+        debugPrint('[Notif] show skipped: не авторизован');
+        return;
+      }
       if (!_initialized) await init();
 
       _notifCounter++;
@@ -150,6 +161,10 @@ class LocalNotifService {
     String? payload,
   }) async {
     try {
+      if (!await AppConfig.isAuthActive()) {
+        debugPrint('[Notif] schedule skipped: не авторизован');
+        return false;
+      }
       if (!_initialized) await init();
 
       const androidDetails = AndroidNotificationDetails(
@@ -199,6 +214,32 @@ class LocalNotifService {
       await _plugin.cancel(id);
     } catch (e) {
       debugPrint('[Notif] cancel ERROR id=$id: $e');
+    }
+  }
+
+  /// Отменяет все запланированные уведомления с указанным payload.
+  /// Используется при смене города, чтобы напоминания старого филиала не сработали.
+  static Future<void> cancelByPayload(String payload) async {
+    try {
+      if (!_initialized) await init();
+      final pending = await _plugin.pendingNotificationRequests();
+      for (final request in pending) {
+        if ((request.payload ?? '') == payload) {
+          await _plugin.cancel(request.id);
+        }
+      }
+    } catch (e) {
+      debugPrint('[Notif] cancelByPayload ERROR payload=$payload: $e');
+    }
+  }
+
+  /// Отменяет все локальные уведомления (запланированные и показанные).
+  static Future<void> cancelAll() async {
+    try {
+      if (!_initialized) await init();
+      await _plugin.cancelAll();
+    } catch (e) {
+      debugPrint('[Notif] cancelAll ERROR: $e');
     }
   }
 }

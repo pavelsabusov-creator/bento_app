@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -78,11 +79,18 @@ class CityService extends ChangeNotifier {
     }
   }
 
+  /// Безопасно читает строковое значение: старые версии могли хранить id как int.
+  static String _readString(SharedPreferences prefs, String key) {
+    final value = prefs.get(key);
+    if (value == null) return '';
+    return value is String ? value : value.toString();
+  }
+
   /// Восстановить список филиалов из кэша (offline).
   Future<void> loadBranchesFromCache() async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_prefsBranchesKey);
-    if (raw == null || raw.isEmpty) return;
+    final raw = _readString(prefs, _prefsBranchesKey);
+    if (raw.isEmpty) return;
     try {
       final list = (jsonDecode(raw) as List)
           .whereType<Map>()
@@ -108,24 +116,19 @@ class CityService extends ChangeNotifier {
     await _resolveCurrentCity();
   }
 
-  /// ⭐ Определяет текущий город по сохранённому id / своему филиалу / первому.
+  /// ⭐ Определяет текущий город только по сохранённому id.
+  /// На первом запуске город НЕ выбирается автоматически — его выбирает клиент.
   /// Обновляет поля и apiHost, уведомляет подписчиков.
   Future<void> _resolveCurrentCity() async {
     final prefs = await SharedPreferences.getInstance();
-    currentCityId = prefs.getString(_prefsCityIdKey) ?? '';
-    currentCityName = prefs.getString(_prefsCityNameKey) ?? '';
+    final savedCityId = _readString(prefs, _prefsCityIdKey);
 
-    // ⭐ Определяем текущий город:
-    //    1) сохранённый (если он есть в списке филиалов)
-    //    2) свой филиал (isSelf)
-    //    3) первый из списка
     AppCity? current;
-    if (currentCityId.isNotEmpty) {
+    if (savedCityId.isNotEmpty) {
       try {
-        current = APP_CITIES.firstWhere((c) => c.id == currentCityId);
+        current = APP_CITIES.firstWhere((c) => c.id == savedCityId);
       } catch (_) {}
     }
-    current ??= _findSelf() ?? (APP_CITIES.isNotEmpty ? APP_CITIES.first : null);
 
     if (current != null) {
       currentCityId = current.id;
@@ -139,18 +142,14 @@ class CityService extends ChangeNotifier {
       await prefs.setString(_prefsCityNameKey, current.name);
       debugPrint('CityService._resolveCurrentCity: город=${current.name} host=${AppConfig.apiHost}');
     } else {
-      debugPrint('CityService._resolveCurrentCity: филиалов нет в списке');
+      currentCityId = '';
+      currentCityName = '';
+      currentCityApiUrl = '';
+      AppConfig.apiHost = AppConfig.bootstrapHost;
+      debugPrint('CityService._resolveCurrentCity: город не выбран');
     }
 
     notifyListeners();
-  }
-
-  AppCity? _findSelf() {
-    try {
-      return APP_CITIES.firstWhere((c) => c.isSelf);
-    } catch (_) {
-      return null;
-    }
   }
 
   /// Список всех городов приложения (динамический, с сервера).
@@ -166,15 +165,24 @@ class CityService extends ChangeNotifier {
     }
   }
 
+  Future<void> _persistCitySelection(AppCity city) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefsCityIdKey, city.id);
+      await prefs.setString(_prefsCityNameKey, city.name);
+      await prefs.setString(AppConfig.prefsApiHostKey, city.apiUrl);
+    } catch (e) {
+      debugPrint('CityService._persistCitySelection error: $e');
+    }
+  }
+
   /// Выбрать город. Сохраняет в SharedPreferences.
   /// Возвращает true, если город реально сменился.
+  ///
+  /// Важно: состояние и apiHost меняются сразу, сохранение и сетевые
+  /// перезагрузки идут после этого — модалка может закрываться мгновенно.
   Future<bool> selectCity(AppCity city) async {
     if (city.id == currentCityId) return false;
-
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefsCityIdKey, city.id);
-    await prefs.setString(_prefsCityNameKey, city.name);
-    await prefs.setString(AppConfig.prefsApiHostKey, city.apiUrl);
 
     currentCityId = city.id;
     currentCityName = city.name;
@@ -182,9 +190,10 @@ class CityService extends ChangeNotifier {
     AppConfig.apiHost = city.apiUrl;
 
     notifyListeners();
+    unawaited(_persistCitySelection(city));
 
     // ⭐ Вызываем все зарегистрированные колбэки
-    for (final cb in _onCityChangedCallbacks) {
+    for (final cb in List<Future<void> Function()>.of(_onCityChangedCallbacks)) {
       try {
         await cb();
       } catch (e) {

@@ -110,32 +110,42 @@ class AppHeader extends StatelessWidget {
                                 ],
                               ),
                               const SizedBox(height: 3),
-                              // Время — по центру под городом
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.access_time,
-                                    size: 12,
-                                    color: status.isWorkingNow
-                                        ? const Color(0xFF2C3E50)
-                                        : const Color(0xFFE74C3C),
+                              // ⭐ Один филиал — время работы, несколько — «Сменить город» ⭐
+                              if (hasBranches)
+                                const Text(
+                                  'Сменить город',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: Color(0xFFFF9800),
+                                    fontWeight: FontWeight.w600,
                                   ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    status.todayWorkingHours.isNotEmpty
-                                        ? status.todayWorkingHours
-                                        : 'Загрузка...',
-                                    style: TextStyle(
-                                      fontSize: 11,
+                                )
+                              else
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.access_time,
+                                      size: 12,
                                       color: status.isWorkingNow
                                           ? const Color(0xFF2C3E50)
                                           : const Color(0xFFE74C3C),
-                                      fontWeight: FontWeight.w500,
                                     ),
-                                  ),
-                                ],
-                              ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      status.todayWorkingHours.isNotEmpty
+                                          ? status.todayWorkingHours
+                                          : 'Загрузка...',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: status.isWorkingNow
+                                            ? const Color(0xFF2C3E50)
+                                            : const Color(0xFFE74C3C),
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                             ],
                           ),
                         ),

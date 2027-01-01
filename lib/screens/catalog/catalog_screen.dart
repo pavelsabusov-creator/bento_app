@@ -629,52 +629,111 @@ class _ProductCard extends StatelessWidget {
                 // Цена + Кнопка
                 SizedBox(
                   height: 34,
-                  child: Row(
-                    children: [
-                      Text(
-                        '${product.price.toStringAsFixed(0)} ₽',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFFFF9800),
-                        ),
-                      ),
-                      const Spacer(),
-                      if (inCart && !product.hasModifiers)
-                        Row(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      const priceStyle = TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFFFF9800),
+                      );
+                      final priceText = '${product.price.toStringAsFixed(0)} ₽';
+                      final available = constraints.maxWidth;
+                      final priceWidth =
+                          _measureTextWidth(context, priceText, priceStyle);
+
+                      if (inCart && product.hasModifiers) {
+                        const labelStyle = TextStyle(fontSize: 11, color: Colors.grey);
+                        final labelText = 'В корзине: $qty';
+                        final labelWidth =
+                            _measureTextWidth(context, labelText, labelStyle);
+                        const addSize = 32.0;
+                        const gap = 6.0;
+                        final fixedWidth = addSize + gap + gap;
+                        final textWidth = priceWidth + labelWidth;
+                        final freeForText = available - fixedWidth;
+                        final scale = textWidth > 0 && freeForText < textWidth
+                            ? (freeForText / textWidth).clamp(0.35, 1.0)
+                            : 1.0;
+                        return Row(
                           children: [
-                            _qtyBtn(
-                              icon: Icons.remove,
-                              onTap: () => cart.changeQuantity('${product.id}', -1),
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 6),
-                              child: Text(
-                                '$qty',
-                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                              ),
-                            ),
-                            _qtyBtn(
-                              icon: Icons.add,
-                              onTap: () => cart.changeQuantity('${product.id}', 1),
-                            ),
-                          ],
-                        )
-                      else if (inCart && product.hasModifiers)
-                        Row(
-                          children: [
-                            // ✅ ИСПРАВЛЕНО ЗДЕСЬ: Вместо кракозябр теперь нормальный текст
                             Text(
-                              'В корзине: $qty',
-                              style: const TextStyle(fontSize: 11, color: Colors.grey),
+                              priceText,
+                              maxLines: 1,
+                              softWrap: false,
+                              style: priceStyle.copyWith(fontSize: 16 * scale),
                             ),
-                            const SizedBox(width: 6),
+                            const Spacer(),
+                            Text(
+                              labelText,
+                              maxLines: 1,
+                              softWrap: false,
+                              style: labelStyle.copyWith(fontSize: 11 * scale),
+                            ),
+                            const SizedBox(width: gap),
                             _addBtn(context, green: true),
                           ],
-                        )
-                      else
-                        _addBtn(context, green: false),
-                    ],
+                        );
+                      }
+
+                      if (inCart && !product.hasModifiers) {
+                        const qtyStyle =
+                            TextStyle(fontWeight: FontWeight.bold, fontSize: 14);
+                        final qtyWidth =
+                            _measureTextWidth(context, '$qty', qtyStyle);
+                        final controlsWidth = 28.0 + 12.0 + qtyWidth + 28.0;
+                        final freeForPrice = available - 6.0 - controlsWidth;
+                        final scale = priceWidth > 0 && freeForPrice < priceWidth
+                            ? (freeForPrice / priceWidth).clamp(0.35, 1.0)
+                            : 1.0;
+                        return Row(
+                          children: [
+                            Text(
+                              priceText,
+                              maxLines: 1,
+                              softWrap: false,
+                              style: priceStyle.copyWith(fontSize: 16 * scale),
+                            ),
+                            const Spacer(),
+                            Row(
+                              children: [
+                                _qtyBtn(
+                                  icon: Icons.remove,
+                                  onTap: () => cart.changeQuantity('${product.id}', -1),
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                                  child: Text(
+                                    '$qty',
+                                    style: qtyStyle,
+                                  ),
+                                ),
+                                _qtyBtn(
+                                  icon: Icons.add,
+                                  onTap: () => cart.changeQuantity('${product.id}', 1),
+                                ),
+                              ],
+                            ),
+                          ],
+                        );
+                      }
+
+                      final freeForPrice = available - 6.0 - 32.0;
+                      final scale = priceWidth > 0 && freeForPrice < priceWidth
+                          ? (freeForPrice / priceWidth).clamp(0.35, 1.0)
+                          : 1.0;
+                      return Row(
+                        children: [
+                          Text(
+                            priceText,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: priceStyle.copyWith(fontSize: 16 * scale),
+                          ),
+                          const Spacer(),
+                          _addBtn(context, green: false),
+                        ],
+                      );
+                    },
                   ),
                 ),
               ],
@@ -683,6 +742,16 @@ class _ProductCard extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  double _measureTextWidth(BuildContext context, String text, TextStyle style) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: Directionality.of(context),
+      maxLines: 1,
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    return painter.width;
   }
 
   Widget _addBtn(BuildContext context, {required bool green}) {

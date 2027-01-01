@@ -121,6 +121,7 @@ class AuthService {
     } else if (map['phone'] != null) {
       await AppConfig.saveClientPhone(map['phone'].toString());
     }
+    await AppConfig.setAuthActive(true);
   }
 
   static Future<Map<String, dynamic>> register({
