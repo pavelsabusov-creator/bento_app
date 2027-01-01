@@ -396,11 +396,7 @@ class _SmsCodeScreenState extends State<SmsCodeScreen> {
               onPressed: () {
                 Navigator.of(context).pushReplacement(
                   MaterialPageRoute(
-                    builder: (_) => LoginScreen(
-                      initialPhone: widget.phone,
-                      initialAgree: widget.agree,
-                      initialMethod: 'reverse_flash_call',
-                    ),
+                    builder: (_) => const LoginScreen(),
                   ),
                 );
               },

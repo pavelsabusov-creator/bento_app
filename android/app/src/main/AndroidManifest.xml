@@ -4,6 +4,15 @@
             <action android:name="android.intent.action.DIAL" />
             <data android:scheme="tel" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="max" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" android:host="max.ru" />
+        </intent>
+        <package android:name="ru.oneme.app" />
     </queries>
 
     <uses-permission android:name="android.permission.INTERNET"/>

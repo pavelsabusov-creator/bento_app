@@ -1,27 +1,19 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
-import '../../services/auth_service.dart';
 import '../web_view_screen.dart';
 import 'bot_login_screen.dart';
 import 'oauth_login_screen.dart';
-import 'sms_code_screen.dart';
+import 'phone_login_screen.dart';
 
 const String _privacyUrl = 'https://aero51.ru/privacy';
 const String _termsUrl = 'https://aero51.ru/terms';
 
 class LoginScreen extends StatefulWidget {
   final String initialPhone;
-  final bool initialAgree;
-  final String initialMethod;
-  final bool openPhoneMethodDialog;
 
   const LoginScreen({
     super.key,
     this.initialPhone = '',
-    this.initialAgree = false,
-    this.initialMethod = 'reverse_flash_call',
-    this.openPhoneMethodDialog = false,
   });
 
   @override
@@ -29,46 +21,8 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _phoneCtrl = TextEditingController();
   bool _loading = false;
-  bool _showPhoneForm = false;
   String _error = '';
-  String _method = 'reverse_flash_call'; // только обратный флеш-звонок
-
-  @override
-  void initState() {
-    super.initState();
-    final p = widget.initialPhone.replaceAll(RegExp(r'\D'), '');
-    if (p.length == 11 && p.startsWith('7')) {
-      _phoneCtrl.text = p.substring(1);
-    } else if (p.length == 10) {
-      _phoneCtrl.text = p;
-    }
-    if (widget.initialMethod == 'reverse_flash_call') {
-      _method = widget.initialMethod;
-    }
-    _showPhoneForm = widget.openPhoneMethodDialog;
-    if (widget.openPhoneMethodDialog) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _openMethodDialogFromBack();
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    _phoneCtrl.dispose();
-    super.dispose();
-  }
-
-  String _digits(String s) => s.replaceAll(RegExp(r'\D'), '');
-
-  String _normalizePhone(String raw) {
-    var val = _digits(raw);
-    if (val.length > 10) val = val.substring(0, 10);
-    if (val.isEmpty) return '';
-    return '+7$val';
-  }
 
   void _openLegal(String title, String url) {
     Navigator.of(context).push(
@@ -76,56 +30,6 @@ class _LoginScreenState extends State<LoginScreen> {
         builder: (_) => WebViewScreen(title: title, url: url),
       ),
     );
-  }
-
-  Future<void> _sendCode() async {
-    setState(() {
-      _error = '';
-      _loading = true;
-    });
-    try {
-      final raw = _phoneCtrl.text.trim();
-      final digits = _digits(raw);
-      if (digits.length != 10) {
-        setState(() => _error = 'Введите 10 цифр номера (без +7)');
-        return;
-      }
-
-      final normalized = _normalizePhone(raw);
-      final data = await AuthService.sendCode(normalized, method: _method);
-      if (!mounted) return;
-
-      if (data['status'] == 'ok') {
-        final phone = data['phone']?.toString() ?? normalized;
-        final method = data['method']?.toString() ?? _method;
-        final requestId = data['request_id']?.toString() ?? '';
-        final deepLink = data['deep_link']?.toString() ?? '';
-        final numberToCall = data['number_to_call']?.toString() ?? '';
-        final codeLength =
-            int.tryParse(data['code_length']?.toString() ?? '') ?? 4;
-
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(
-            builder: (_) => SmsCodeScreen(
-              phone: phone,
-              method: method,
-              requestId: requestId,
-              deepLink: deepLink,
-              numberToCall: numberToCall,
-              codeLength: codeLength,
-              agree: true,
-            ),
-          ),
-        );
-      } else {
-        setState(() =>
-            _error = data['error']?.toString() ?? 'Ошибка отправки кода');
-      }
-    } catch (e) {
-      setState(() => _error = e.toString());
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
   }
 
   Future<void> _startOAuth(String provider) async {
@@ -180,20 +84,14 @@ class _LoginScreenState extends State<LoginScreen> {
       title: 'Вход по телефону',
     );
     if (accepted == true && mounted) {
-      setState(() {
-        _method = 'reverse_flash_call';
-        _showPhoneForm = true;
-        _error = '';
-      });
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => PhoneLoginScreen(
+            initialPhone: widget.initialPhone,
+          ),
+        ),
+      );
     }
-  }
-
-  Future<void> _openMethodDialogFromBack() async {
-    if (_loading) return;
-    setState(() {
-      _showPhoneForm = false;
-      _error = '';
-    });
   }
 
   Widget _legalAcceptance({
@@ -306,7 +204,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Widget _oauthButton({
     required String label,
-    required String badge,
+    String badge = '',
+    IconData? icon,
     required Color color,
     required VoidCallback? onTap,
   }) {
@@ -315,7 +214,7 @@ class _LoginScreenState extends State<LoginScreen> {
       child: OutlinedButton(
         onPressed: onTap,
         style: OutlinedButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
           backgroundColor: Colors.white,
           side: BorderSide(color: color.withValues(alpha: 0.35)),
           shape: RoundedRectangleBorder(
@@ -325,21 +224,29 @@ class _LoginScreenState extends State<LoginScreen> {
         child: Row(
           children: [
             Container(
-              width: 28,
-              height: 28,
+              width: 36,
+              height: 36,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: color,
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: BorderRadius.circular(8),
               ),
-              child: Text(
-                badge,
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                  fontSize: badge.length > 2 ? 10 : 13,
-                ),
-              ),
+              child: icon != null
+                  ? Icon(icon, color: Colors.white, size: 20)
+                  : FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        badge,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: badge.length > 2 ? 11 : 14,
+                        ),
+                      ),
+                    ),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -363,12 +270,6 @@ class _LoginScreenState extends State<LoginScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Вход в Bento'),
-        leading: _showPhoneForm
-            ? IconButton(
-                icon: const Icon(Icons.arrow_back),
-                onPressed: _loading ? null : _openMethodDialogFromBack,
-              )
-            : null,
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
@@ -406,85 +307,12 @@ class _LoginScreenState extends State<LoginScreen> {
               color: const Color(0xFF0A84FF),
               onTap: _loading ? null : () => _onOAuthTap('max'),
             ),
-            const SizedBox(height: 4),
-            if (!_showPhoneForm) ...[
-              OutlinedButton.icon(
-                onPressed: _loading ? null : _onPhoneLoginTap,
-                icon: const Icon(Icons.phone_android),
-                label: const Text(
-                  'Вход по телефону',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                ),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFFFF9800),
-                  side: const BorderSide(color: Color(0xFFFF9800), width: 1.5),
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-              ),
-            ] else ...[
-              const SizedBox(height: 6),
-              const Text(
-                'Введите номер телефона',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                '10 цифр, без +7',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: Colors.grey),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: _phoneCtrl,
-                keyboardType: TextInputType.phone,
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(10),
-                ],
-                decoration: const InputDecoration(
-                  labelText: 'Телефон',
-                  hintText: '999 123-45-67',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.phone),
-                  prefixText: '+7 ',
-                  prefixStyle: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFFFF9800),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              FilledButton(
-                onPressed: _loading ? null : _sendCode,
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFFFF9800),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                ),
-                child: _loading
-                    ? const SizedBox(
-                        height: 20,
-                        width: 20,
-                        child: CircularProgressIndicator(
-                          color: Colors.white,
-                          strokeWidth: 2,
-                        ),
-                      )
-                    : const Text(
-                        'Продолжить',
-                        style: TextStyle(fontSize: 16),
-                      ),
-              ),
-              TextButton(
-                onPressed: _loading ? null : _openMethodDialogFromBack,
-                child: const Text('← Выбрать другой способ'),
-              ),
-            ],
+            _oauthButton(
+              label: 'Войти по телефону',
+              icon: Icons.phone_android,
+              color: const Color(0xFFFF9800),
+              onTap: _loading ? null : _onPhoneLoginTap,
+            ),
             if (_error.isNotEmpty) ...[
               const SizedBox(height: 16),
               Container(

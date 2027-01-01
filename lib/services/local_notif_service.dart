@@ -124,7 +124,6 @@ class LocalNotifService {
         enableVibration: true,
         category: AndroidNotificationCategory.message,
         icon: 'ic_stat_bento',
-        largeIcon: DrawableResourceAndroidBitmap('ic_notif_large'),
         visibility: NotificationVisibility.public,
       );
       const iosDetails = DarwinNotificationDetails(
@@ -163,7 +162,6 @@ class LocalNotifService {
         enableVibration: true,
         category: AndroidNotificationCategory.message,
         icon: 'ic_stat_bento',
-        largeIcon: DrawableResourceAndroidBitmap('ic_notif_large'),
         visibility: NotificationVisibility.public,
       );
       const iosDetails = DarwinNotificationDetails(
