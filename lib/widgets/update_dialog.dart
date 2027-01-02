@@ -3,6 +3,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../models/app_version.dart';
 import '../services/update_service.dart';
+import 'app_dialog_close.dart';
 
 // ⭐ Флаг: обновление запрошено в этой сессии ⭐
 bool updateDialogShown = false;
@@ -71,6 +72,11 @@ class _UpdateDialogState extends State<UpdateDialog> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (!widget.forceUpdate)
+                Align(
+                  alignment: Alignment.topRight,
+                  child: AppDialogCloseButton(),
+                ),
               Container(
                 width: 72,
                 height: 72,

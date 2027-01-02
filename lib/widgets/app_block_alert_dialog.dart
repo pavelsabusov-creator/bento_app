@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'app_dialog_close.dart';
+
 class AppBlockAlertDialog extends StatelessWidget {
   final String message;
 
@@ -18,6 +20,10 @@ class AppBlockAlertDialog extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            Align(
+              alignment: Alignment.topRight,
+              child: AppDialogCloseButton(),
+            ),
             // ⭐ Иконка магазина (закрыто) ⭐
             Container(
               width: 72,

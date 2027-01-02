@@ -155,7 +155,7 @@ String _declineFieldWord(
 class CheckoutState extends ChangeNotifier {
   // ═══════════════════════════════════════════════════════
   String deliveryType = 'delivery';
-  String paymentMethod = 'card';
+  String paymentMethod = 'online';
 
     // ═══════════════════════════════════════════════════════
     // ⭐ РЕЗУЛЬТАТ РАСЧЁТА VPS ⭐
@@ -293,7 +293,7 @@ class CheckoutState extends ChangeNotifier {
     debugPrint('[CheckoutState] reset()');
     // Способ получения / оплата
     deliveryType = 'delivery';
-    paymentMethod = 'card';
+    paymentMethod = 'online';
     // Адрес
     addresses = [];
     selectedAddressId = null;
@@ -342,6 +342,7 @@ class CheckoutState extends ChangeNotifier {
     // Разрешаем повторный init()
     initialized = false;
     submitting = false;
+    _clientRequestId = null;
     resetCounter++;
     notifyListeners();
   }
@@ -589,7 +590,7 @@ class CheckoutState extends ChangeNotifier {
 
   void setPaymentMethod(String m) {
     paymentMethod = m;
-    if (m == 'card') {
+    if (m != 'cash') {
       cashChangeFrom = null;
       cashNoChange = false;
     }
@@ -1327,13 +1328,17 @@ class CheckoutState extends ChangeNotifier {
       '🚫 Сайт временно не работает. Позвоните в кафе';
 
   String get checkoutBtnText {
-    final msg = _blockMessage;
-    if (msg != null) {
-      final normalized = msg.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final status = SiteStatusService.instance;
+    final buttonMsg = status.currentButtonBlockMessage;
+    if (buttonMsg != null) {
+      if (!status.isWorkingNow) {
+        return buttonMsg;
+      }
+      final normalized = buttonMsg.trim().replaceAll(RegExp(r'\s+'), ' ');
       if (normalized.length > _blockButtonMaxLength) {
         return _longBlockButtonText;
       }
-      return '🚫 $msg';
+      return '🚫 $normalized';
     }
     if (clientBlocked) return '🚫 Клиент заблокирован на сайте';
     if (noTimeAvailable) {

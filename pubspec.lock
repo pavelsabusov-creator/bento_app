@@ -153,6 +153,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.7.12"
+  decimal:
+    dependency: transitive
+    description:
+      name: decimal
+      sha256: "37c402fb8014a0d1d3be0aa7716ba19efe54eaa25e827f30161ecb63fbb81258"
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.3.0"
   fake_async:
     dependency: transitive
     description:
@@ -736,6 +744,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.2.1"
+  rational:
+    dependency: transitive
+    description:
+      name: rational
+      sha256: "295b03f8e14122a09bdee93358b3ecb712e442541089ed66c338479da01b73ad"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.3.0"
   rxdart:
     dependency: transitive
     description:
@@ -1093,6 +1109,38 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.1.4"
+  yandex_pay_auth:
+    dependency: "direct main"
+    description:
+      name: yandex_pay_auth
+      sha256: "199810cf0b85f3414ca47316b2897fe7a69749c61bcf17916b2a3c9e40e2e68a"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.14.0"
+  yandex_pay_core:
+    dependency: transitive
+    description:
+      name: yandex_pay_core
+      sha256: "51fb6eaa3533b533def0d068aa4f7e8f52a4ee137506dc0b90b1c2d22538c3ee"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.14.0"
+  yandex_pay_inapp:
+    dependency: "direct main"
+    description:
+      name: yandex_pay_inapp
+      sha256: a6345a943822b55b53a7b265b9f16a22f9c70a39d96f9a030dad2a9fbb8e68d1
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.14.0"
+  yandex_pay_pay_with_redirect:
+    dependency: "direct main"
+    description:
+      name: yandex_pay_pay_with_redirect
+      sha256: "291ad22981cccfd6d2b968644679c0758b7fd34ab3362e16e01ceb2ee652e0ca"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.14.0"
 sdks:
   dart: ">=3.7.0 <4.0.0"
   flutter: ">=3.29.0"

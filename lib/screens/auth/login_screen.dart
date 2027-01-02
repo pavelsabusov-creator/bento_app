@@ -1,9 +1,10 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../config.dart';
 import '../../services/city_service.dart';
 import '../../widgets/city_picker_modal.dart';
+import '../../widgets/app_dialog_close.dart';
 import '../web_view_screen.dart';
 import 'bot_login_screen.dart';
 import 'oauth_login_screen.dart';
@@ -189,7 +190,7 @@ class _LoginScreenState extends State<LoginScreen> {
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setLocalState) => AlertDialog(
+        builder: (context, setLocalState) => AppAlertDialog(
           title: Text(title),
           content: SingleChildScrollView(
             child: Column(

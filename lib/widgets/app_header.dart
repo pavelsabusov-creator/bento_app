@@ -110,8 +110,35 @@ class AppHeader extends StatelessWidget {
                                 ],
                               ),
                               const SizedBox(height: 3),
-                              // ⭐ Один филиал — время работы, несколько — «Сменить город» ⭐
-                              if (hasBranches)
+                              // ⭐ Время работы под названием города ⭐
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.access_time,
+                                    size: 12,
+                                    color: status.isWorkingNow
+                                        ? const Color(0xFF2C3E50)
+                                        : const Color(0xFFE74C3C),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    status.todayWorkingHours.isNotEmpty
+                                        ? status.todayWorkingHours
+                                        : 'Загрузка...',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: status.isWorkingNow
+                                          ? const Color(0xFF2C3E50)
+                                          : const Color(0xFFE74C3C),
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              // ⭐ Несколько филиалов — ниже «Сменить город» (3 строки) ⭐
+                              if (hasBranches) ...[
+                                const SizedBox(height: 2),
                                 const Text(
                                   'Сменить город',
                                   style: TextStyle(
@@ -119,33 +146,8 @@ class AppHeader extends StatelessWidget {
                                     color: Color(0xFFFF9800),
                                     fontWeight: FontWeight.w600,
                                   ),
-                                )
-                              else
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.access_time,
-                                      size: 12,
-                                      color: status.isWorkingNow
-                                          ? const Color(0xFF2C3E50)
-                                          : const Color(0xFFE74C3C),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      status.todayWorkingHours.isNotEmpty
-                                          ? status.todayWorkingHours
-                                          : 'Загрузка...',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: status.isWorkingNow
-                                            ? const Color(0xFF2C3E50)
-                                            : const Color(0xFFE74C3C),
-                                        fontWeight: FontWeight.w500,
-                                      ),
-                                    ),
-                                  ],
                                 ),
+                              ],
                             ],
                           ),
                         ),

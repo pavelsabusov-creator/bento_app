@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../config.dart';
@@ -6,6 +6,7 @@ import '../../services/cart_service.dart';
 import '../../services/city_service.dart';
 import '../../services/site_status_service.dart';
 import '../../widgets/app_block_alert_dialog.dart';
+import '../../widgets/app_dialog_close.dart';
 import '../auth/login_screen.dart';
 
 class CityPickerScreen extends StatelessWidget {
@@ -29,7 +30,8 @@ class CityPickerScreen extends StatelessWidget {
     if (cart.items.isNotEmpty) {
       final confirmed = await showDialog<bool>(
         context: context,
-        builder: (_) => AlertDialog(
+        barrierDismissible: false,
+        builder: (_) => AppAlertDialog(
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
           ),

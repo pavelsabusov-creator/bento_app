@@ -146,6 +146,17 @@ class OrderService {
   }
 
   // ============================================================
+  // ⭐ СТАТУС ОНЛАЙН-ПЛАТЕЖА ⭐
+  // ============================================================
+  static Future<Map<String, dynamic>> getPaymentStatus(String paymentId) async {
+    final data = await ApiClient.get(
+      '/api/client/payment/status',
+      query: {'payment_id': paymentId},
+    );
+    return Map<String, dynamic>.from(data as Map);
+  }
+
+  // ============================================================
   // ⭐ КУПОН ⭐
   // ============================================================
   static Future<Map<String, dynamic>> checkCoupon({

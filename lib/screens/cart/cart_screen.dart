@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -16,6 +16,9 @@ import '../../services/ws_service.dart';
 import '../main_shell.dart';
 import '../profile/profile_screen.dart';
 import '../../services/street_service.dart';
+import '../../services/online_payment_service.dart';
+import '../../widgets/yandex_pay_sheet.dart';
+import '../../widgets/app_dialog_close.dart';
 
 class CartScreen extends StatefulWidget {
   const CartScreen({super.key});
@@ -41,6 +44,7 @@ class _CartScreenState extends State<CartScreen> {
   final _personsFieldKey = GlobalKey();
   int _couponKey = 0;
   int _bonusKey = 0;
+  bool _onlinePaying = false;
 
   void _onCartChanged() {
     final state = context.read<CheckoutState>();
@@ -165,6 +169,10 @@ class _CartScreenState extends State<CartScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                Align(
+                  alignment: Alignment.topRight,
+                  child: AppDialogCloseButton(),
+                ),
                 // ⭐ Иконка часов ⭐
                 Container(
                   width: 72,
@@ -254,8 +262,8 @@ class _CartScreenState extends State<CartScreen> {
       if (!mounted) return;
       await showDialog(
         context: context,
-        barrierDismissible: true,
-        builder: (_) => AlertDialog(
+        barrierDismissible: false,
+        builder: (_) => AppAlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: const Text('Заказ сейчас недоступен'),
           content: Text(blockMsg),
@@ -283,14 +291,18 @@ class _CartScreenState extends State<CartScreen> {
     if (availablePromos.isNotEmpty && selectedPromoId == null) {
       final action = await showDialog<String>(
         context: context,
-        barrierDismissible: true,
-        builder: (_) => Dialog(
+      barrierDismissible: false,
+      builder: (_) => Dialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
             padding: const EdgeInsets.all(20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                Align(
+                  alignment: Alignment.topRight,
+                  child: AppDialogCloseButton(),
+                ),
                 const Text('🎁', style: TextStyle(fontSize: 48)),
                 const SizedBox(height: 10),
                 const Text(
@@ -350,7 +362,8 @@ class _CartScreenState extends State<CartScreen> {
       if (action == 'skip') {
         final confirm = await showDialog<bool>(
           context: context,
-          builder: (_) => AlertDialog(
+          barrierDismissible: false,
+          builder: (_) => AppAlertDialog(
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             title: const Text('Оформление без акции'),
             content: const Text('Вы уверены, продолжить без выбора акции?'),
@@ -400,7 +413,8 @@ class _CartScreenState extends State<CartScreen> {
       // Показываем сообщение, что время обновилось
       await showDialog(
         context: context,
-        builder: (_) => AlertDialog(
+        barrierDismissible: false,
+        builder: (_) => AppAlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: const Text('Время обновлено'),
           content: const Text(
@@ -448,8 +462,42 @@ class _CartScreenState extends State<CartScreen> {
       return;
     }
 
+    // Фиксируем локальные данные заказа до оплаты — после оплаты state будет сброшен.
+    final deliveryAddr = state.selectedAddress ?? {};
+    final addrStreet = deliveryAddr['street']?.toString() ?? '';
+    final addrHouse = deliveryAddr['house']?.toString() ?? '';
+    final addrApartment = deliveryAddr['apartment']?.toString() ?? '';
+    final addrEntrance = deliveryAddr['entrance']?.toString() ?? '';
+    final addrFloor = deliveryAddr['floor']?.toString() ?? '';
+    final localAddress = state.deliveryType == 'delivery'
+        ? [
+            addrStreet.isNotEmpty ? 'ул. $addrStreet' : '',
+            addrHouse.isNotEmpty ? 'д. $addrHouse' : '',
+            addrEntrance.isNotEmpty ? 'под. $addrEntrance' : '',
+            addrFloor.isNotEmpty ? 'эт. $addrFloor' : '',
+            addrApartment.isNotEmpty ? 'кв. $addrApartment' : '',
+          ].where((e) => e.isNotEmpty).join(', ')
+        : '';
+    final localAcceptedMeta = <String, dynamic>{
+      'delivery_type': state.deliveryType,
+      'delivery_time':
+          '${state.selectedDate ?? ''} ${state.selectedTime ?? ''}'.trim(),
+      'address': localAddress,
+      'payment_method': 'online',
+    };
+
     final res = await state.submit();
     if (!mounted) return;
+
+    if (res['status'] == 'payment_required') {
+      await _handleOnlinePayment(
+        res: res,
+        state: state,
+        cart: cart,
+        localMeta: localAcceptedMeta,
+      );
+      return;
+    }
 
     if (res['status'] == 'ok') {
       await _showAccepted(res: res);
@@ -467,7 +515,8 @@ class _CartScreenState extends State<CartScreen> {
       }
       final ok = await showDialog<bool>(
         context: context,
-        builder: (_) => AlertDialog(
+        barrierDismissible: false,
+        builder: (_) => AppAlertDialog(
           title: const Text('Товары недоступны'),
           content: SingleChildScrollView(
             child: Column(
@@ -512,6 +561,81 @@ class _CartScreenState extends State<CartScreen> {
     _snack(res['error']?.toString() ?? 'Ошибка');
   }
 
+  Future<void> _handleOnlinePayment({
+    required Map<String, dynamic> res,
+    required CheckoutState state,
+    required CartService cart,
+    required Map<String, dynamic> localMeta,
+  }) async {
+    if (_onlinePaying) return;
+    final paymentUrl = res['payment_url']?.toString().trim() ?? '';
+    final paymentId = res['payment_id']?.toString().trim() ?? '';
+    if (paymentUrl.isEmpty || paymentId.isEmpty) {
+      _snack('Не удалось получить ссылку на оплату');
+      return;
+    }
+
+    final isSandboxPayment = paymentUrl.contains('sandbox.');
+    setState(() => _onlinePaying = true);
+    try {
+      if (!isSandboxPayment) {
+        await OnlinePaymentService.initSdk();
+        if (!mounted) return;
+        if (!OnlinePaymentService.sdkReady) {
+          _snack('Онлайн-оплата временно недоступна. Попробуйте позже.');
+          return;
+        }
+      }
+
+      final amount = (res['amount'] is num)
+          ? (res['amount'] as num).toDouble()
+          : double.tryParse(res['amount']?.toString() ?? '') ?? 0.0;
+      final payRes = await showYandexPaySheet(
+        context,
+        paymentUrl: paymentUrl,
+        amount: amount,
+      );
+      if (!mounted || payRes == null) return;
+      final payStatus = payRes['status']?.toString() ?? '';
+      if (payStatus == 'cancelled') return;
+      if (payStatus != 'success') {
+        _snack(payRes['error']?.toString() ?? 'Ошибка оплаты');
+        return;
+      }
+
+      final paid = await OnlinePaymentService.waitForPaid(
+        paymentId: paymentId,
+      );
+      if (!mounted) return;
+      final paidStatus = paid['status']?.toString() ?? '';
+      if (paidStatus != 'paid') {
+        _snack(
+          paid['error']?.toString().trim().isNotEmpty == true
+              ? paid['error'].toString()
+              : 'Оплата не подтверждена. Попробуйте ещё раз или обратитесь к оператору.',
+        );
+        return;
+      }
+
+      await cart.clear();
+      await state.reset();
+      await state.init();
+      if (!mounted) return;
+
+      final accepted = <String, dynamic>{
+        ...res,
+        ...localMeta,
+        ...paid,
+        'payment_method': 'online',
+      };
+      await _showAccepted(res: accepted);
+      if (!mounted) return;
+      MainShell.shellKey.currentState?.switchToMenu();
+    } finally {
+      if (mounted) setState(() => _onlinePaying = false);
+    }
+  }
+
   Future<void> _showAccepted({
     required Map<String, dynamic> res,
   }) async {
@@ -527,7 +651,11 @@ class _CartScreenState extends State<CartScreen> {
     final addressFromServer = res['address']?.toString() ?? '';
 
     final isPickup = deliveryType == 'pickup';
-    final paymentLabel = paymentMethod == 'cash' ? 'Наличные' : 'Карта';
+    final paymentLabel = paymentMethod == 'cash'
+        ? 'Наличными при получении'
+        : paymentMethod == 'online'
+            ? 'Оплачен онлайн'
+            : 'Картой при получении';
 
     // ⭐ Парсим дату-время: '2026-11-15 14:00' → date='15.11.26', time='14:00' ⭐
     String dateStr = '';
@@ -591,6 +719,10 @@ class _CartScreenState extends State<CartScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              Align(
+                alignment: Alignment.topRight,
+                child: AppDialogCloseButton(),
+              ),
               // ⭐ Галочка ⭐
               Container(
                 width: 72,
@@ -772,6 +904,7 @@ class _CartScreenState extends State<CartScreen> {
     final totalPriceText = _formatPriceRub(extra * st.personsProductPrice);
     showDialog<void>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => Dialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         child: Padding(
@@ -779,6 +912,10 @@ class _CartScreenState extends State<CartScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              Align(
+                alignment: Alignment.topRight,
+                child: AppDialogCloseButton(),
+              ),
               const Text('👥', style: TextStyle(fontSize: 48)),
               const SizedBox(height: 10),
               const Text(
@@ -1056,6 +1193,7 @@ class _CartScreenState extends State<CartScreen> {
     final count = st.choiceFieldCount(f);
     final picked = await showDialog<int>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) {
         return Dialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -1183,6 +1321,7 @@ class _CartScreenState extends State<CartScreen> {
 
     showDialog<void>(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => Dialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         child: Padding(
@@ -1190,6 +1329,10 @@ class _CartScreenState extends State<CartScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              Align(
+                alignment: Alignment.topRight,
+                child: AppDialogCloseButton(),
+              ),
               Text(
                 'Вы выбрали товар $title в количестве $selected шт.',
                 textAlign: TextAlign.center,
@@ -1304,7 +1447,8 @@ class _CartScreenState extends State<CartScreen> {
     final cart = context.read<CartService>();
     final ok = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      barrierDismissible: false,
+      builder: (_) => AppAlertDialog(
         title: const Text('Очистить корзину?'),
         actions: [
           TextButton(
@@ -1416,6 +1560,7 @@ class _CartScreenState extends State<CartScreen> {
                   final today = DateTime(now.year, now.month, now.day);
                   final picked = await showDialog<DateTime>(
                     context: context,
+                    barrierDismissible: false,
                     builder: (_) => _DatePickerDialog(
                       initialDate: state.selectedDate != null
                           ? (DateTime.tryParse(state.selectedDate!) ?? today)
@@ -1521,7 +1666,7 @@ class _CartScreenState extends State<CartScreen> {
           children: [
             Expanded(
               child: _paymentBtn(
-                label: 'Наличные',
+                label: 'Наличными при получении',
                 selected: state.paymentMethod == 'cash',
                 onTap: () => state.setPaymentMethod('cash'),
               ),
@@ -1529,9 +1674,17 @@ class _CartScreenState extends State<CartScreen> {
             const SizedBox(width: 8),
             Expanded(
               child: _paymentBtn(
-                label: 'Карта',
+                label: 'Картой при получении',
                 selected: state.paymentMethod == 'card',
                 onTap: () => state.setPaymentMethod('card'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _paymentBtn(
+                label: 'Онлайн оплата',
+                selected: state.paymentMethod == 'online',
+                onTap: () => state.setPaymentMethod('online'),
               ),
             ),
           ],
@@ -1654,7 +1807,7 @@ class _CartScreenState extends State<CartScreen> {
               child: SizedBox(
                 height: 52,
                 child: FilledButton(
-                  onPressed: state.submitting || state.checkoutDisabled
+                  onPressed: state.submitting || _onlinePaying || state.checkoutDisabled
                       ? null
                       : () => _checkPromotionsBeforeSubmit(state, cart),
                   style: FilledButton.styleFrom(
@@ -1665,7 +1818,7 @@ class _CartScreenState extends State<CartScreen> {
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10)),
                   ),
-                  child: state.submitting
+                  child: (state.submitting || _onlinePaying)
                       ? const SizedBox(
                           height: 20,
                           width: 20,
@@ -1710,7 +1863,8 @@ class _CartScreenState extends State<CartScreen> {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        height: 44,
+        height: 52,
+        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 4),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: selected ? const Color(0xFFFF9800) : Colors.white,
@@ -1722,8 +1876,13 @@ class _CartScreenState extends State<CartScreen> {
         ),
         child: Text(
           label,
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          softWrap: true,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            fontSize: 13,
+            fontSize: 10.5,
+            height: 1.15,
             fontWeight: FontWeight.w600,
             color: selected ? Colors.white : const Color(0xFF2C3E50),
           ),
@@ -1886,7 +2045,8 @@ class _CartScreenState extends State<CartScreen> {
 
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      barrierDismissible: false,
+      builder: (ctx) => AppAlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text('Введите купон'),
         content: TextField(
@@ -1933,7 +2093,8 @@ class _CartScreenState extends State<CartScreen> {
 
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      barrierDismissible: false,
+      builder: (ctx) => AppAlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text('Списать бонусы'),
         content: Column(
@@ -2240,6 +2401,7 @@ class _CartScreenState extends State<CartScreen> {
 
     showDialog(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => Dialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         child: Container(
@@ -2346,6 +2508,7 @@ class _CartScreenState extends State<CartScreen> {
   void _showTimePicker(CheckoutState state) {
     showDialog(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) {
         return Dialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -2952,6 +3115,7 @@ class _CartScreenState extends State<CartScreen> {
 
     showDialog(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => Dialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         child: Container(
@@ -3295,6 +3459,10 @@ class _DatePickerDialogState extends State<_DatePickerDialog> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            Align(
+              alignment: Alignment.topRight,
+              child: AppDialogCloseButton(),
+            ),
             // Заголовок: месяц + стрелки
             Row(
               children: [

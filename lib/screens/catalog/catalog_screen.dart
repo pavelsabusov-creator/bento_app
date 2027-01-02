@@ -760,7 +760,7 @@ class _ProductCard extends StatelessWidget {
         if (product.hasModifiers) {
           showDialog(
             context: context,
-            barrierDismissible: true,
+            barrierDismissible: false,
             builder: (_) => ProductSheet(product: product),
           );
         } else {

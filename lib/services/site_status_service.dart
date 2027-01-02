@@ -48,6 +48,41 @@ class SiteStatusService extends ChangeNotifier {
     return null;
   }
 
+  /// Короткий текст именно для кнопки «Оформить».
+  /// Нерабочее время показываем часами работы, а не заглушкой «Сайт временно не работает».
+  String? get currentButtonBlockMessage {
+    if (!isWorkingNow) {
+      if (todayWorkingHours.isEmpty || todayWorkingHours == 'Режим работы не указан') {
+        return 'Заведение не работает';
+      }
+      if (todayWorkingHours == 'Сегодня выходной') {
+        return 'Сегодня выходной';
+      }
+      final m = RegExp(r'^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$')
+          .firstMatch(todayWorkingHours.trim());
+      if (m != null) {
+        String fmt(String h, String min) {
+          final hi = int.tryParse(h) ?? 0;
+          return '${hi.toString().padLeft(2, '0')}:$min';
+        }
+        return 'Заведение работает с ${fmt(m.group(1)!, m.group(2)!)} до ${fmt(m.group(3)!, m.group(4)!)}';
+      }
+      return 'Заведение не работает';
+    }
+    if (kassaBlocked) {
+      final reason = kassaReason.trim();
+      if (_autoTechWorks || reason == vpsAutoTechReason) {
+        return 'Ведутся технические работы';
+      }
+      return reason.isNotEmpty ? reason : 'Ведутся технические работы';
+    }
+    if (siteClosed) {
+      final reason = siteClosedReason.trim();
+      return reason.isNotEmpty ? reason : 'Заведение закрыто';
+    }
+    return null;
+  }
+
   String? _notificationWithPhone(String reason) {
     final text = reason.trim();
     final p = phone.trim();

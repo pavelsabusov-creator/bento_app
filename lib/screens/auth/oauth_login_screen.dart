@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -231,7 +232,7 @@ class _OAuthLoginScreenState extends State<OAuthLoginScreen> {
         return;
       }
 
-      await context.read<AuthState>().setClient(Map<String, dynamic>.from(me));
+      _applyClientInBackground(me);
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => MainShell(key: MainShell.shellKey)),
@@ -271,7 +272,7 @@ class _OAuthLoginScreenState extends State<OAuthLoginScreen> {
         return;
       }
 
-      await context.read<AuthState>().setClient(Map<String, dynamic>.from(me));
+      _applyClientInBackground(me);
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => MainShell(key: MainShell.shellKey)),
@@ -280,6 +281,20 @@ class _OAuthLoginScreenState extends State<OAuthLoginScreen> {
     } catch (e) {
       debugPrint('OAuth secure login error: $e');
       _popWithError('Не удалось завершить вход');
+    }
+  }
+
+  /// FCM и напоминания запускаются в фоне: на устройствах без Google Play
+  /// Services получение push-токена может затянуться и не должно блокировать вход.
+  void _applyClientInBackground(Map<String, dynamic> me) {
+    try {
+      unawaited(
+        context.read<AuthState>().setClient(Map<String, dynamic>.from(me)).catchError((e) {
+          debugPrint('OAuth setClient background error: $e');
+        }),
+      );
+    } catch (e) {
+      debugPrint('OAuth setClient start error: $e');
     }
   }
 

@@ -23,12 +23,12 @@ android {
 
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_11.toString()
+        jvmTarget = JavaVersion.VERSION_17.toString()
     }
 
     defaultConfig {
@@ -37,6 +37,9 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["YANDEX_CLIENT_ID"] = "57f87fd19b6543f189b1a93a3f4bec7d"
+        manifestPlaceholders["YANDEX_PAY_CLIENT_ID"] = "57f87fd19b6543f189b1a93a3f4bec7d"
+        manifestPlaceholders["YANDEX_OAUTH_HOST"] = "oauth.yandex.ru"
     }
 
     // ⭐ Конфиг подписи ⭐
@@ -66,5 +69,6 @@ flutter {
 
 dependencies {
     implementation("androidx.core:core-splashscreen:1.0.1")
+    implementation("com.yandex.android:authsdk:3.3.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

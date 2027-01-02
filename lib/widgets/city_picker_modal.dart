@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -9,6 +9,7 @@ import '../services/city_service.dart';
 import '../services/site_status_service.dart';
 import '../services/snack_service.dart';
 import 'app_block_alert_dialog.dart';
+import 'app_dialog_close.dart';
 
 /// ⭐ Красивая модалка выбора города (как модификаторы/акции) ⭐
 class CityPickerModal extends StatelessWidget {
@@ -22,7 +23,7 @@ class CityPickerModal extends StatelessWidget {
   }) async {
     final result = await showDialog<bool>(
       context: context,
-      barrierDismissible: allowClose,
+      barrierDismissible: false,
       builder: (_) => CityPickerModal(allowClose: allowClose),
     );
     return result ?? false;
@@ -41,7 +42,8 @@ class CityPickerModal extends StatelessWidget {
     if (cart.items.isNotEmpty) {
       final confirmed = await showDialog<bool>(
         context: context,
-        builder: (_) => AlertDialog(
+        barrierDismissible: false,
+        builder: (_) => AppAlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: const Text('Смена города'),
           content: Text(
@@ -107,6 +109,7 @@ class CityPickerModal extends StatelessWidget {
     if (msg == null || msg.isEmpty) return;
     await showDialog<void>(
       context: nav.context,
+      barrierDismissible: false,
       builder: (_) => AppBlockAlertDialog(message: msg),
     );
   }

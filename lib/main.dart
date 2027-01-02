@@ -20,6 +20,7 @@ import 'services/local_notif_service.dart';
 import 'services/push_service.dart';
 import 'widgets/app_block_alert_dialog.dart';
 import 'services/reminder_service.dart';
+import 'services/online_payment_service.dart';
 
 // ⭐ Глобальные ссылки для WS-подписки ⭐
 AuthState? _authStateRef;
@@ -44,6 +45,13 @@ Future<void> main() async {
     await Firebase.initializeApp();
   } catch (e) {
     debugPrint('Firebase init error (продолжаем без FCM): $e');
+  }
+
+  // ⭐ Yandex Pay Kit (встроенная оплата в приложении) ⭐
+  try {
+    await OnlinePaymentService.initSdk();
+  } catch (e) {
+    debugPrint('YPay init error (продолжаем): $e');
   }
 
   // ⭐ ГОРОД: только быстрые локальные шаги до runApp ⭐

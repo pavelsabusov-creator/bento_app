@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -26,6 +26,7 @@ import '../cart/cart_screen.dart';
 import '../main_shell.dart';
 import '../../services/address_service.dart';
 import '../../services/city_service.dart';
+import '../../widgets/app_dialog_close.dart';
 
 class ProfileScreen extends StatefulWidget {
   /// Индекс вкладки при открытии:
@@ -243,7 +244,8 @@ class _ProfileScreenState extends State<ProfileScreen>
     if (hasExisting) {
       final ok = await showDialog<bool>(
         context: context,
-        builder: (_) => AlertDialog(
+        barrierDismissible: false,
+        builder: (_) => AppAlertDialog(
           title: const Text('Повторить заказ'),
           content: const Text(
             'В корзине уже есть товары.\n\n'
@@ -301,7 +303,18 @@ class _ProfileScreenState extends State<ProfileScreen>
     }
   }
 
+  bool _isOnlinePaidOrder(Map<String, dynamic> order) {
+    final pm = (order['payment_method'] ?? '').toString().trim().toLowerCase();
+    final rawPaid = order['is_paid'];
+    final paid = rawPaid == true || rawPaid == 1 || rawPaid == '1' || rawPaid == 'true';
+    return pm == 'online' && paid;
+  }
+
   Future<void> _cancelOrder(Map<String, dynamic> order) async {
+    if (_isOnlinePaidOrder(order)) {
+      SnackService.error('Оплаченный онлайн-заказ нельзя отменить. Позвоните оператору.');
+      return;
+    }
     final orderId = order['id'] is int
         ? order['id'] as int
         : int.tryParse(order['id']?.toString() ?? '') ?? 0;
@@ -310,7 +323,8 @@ class _ProfileScreenState extends State<ProfileScreen>
 
     final ok = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      barrierDismissible: false,
+      builder: (_) => AppAlertDialog(
         title: const Text('Отмена заказа'),
         content: Text('Точно отменить заказ №$orderNumber?'),
         actions: [
@@ -363,7 +377,8 @@ class _ProfileScreenState extends State<ProfileScreen>
   Future<void> _deleteProfile() async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      barrierDismissible: false,
+      builder: (_) => AppAlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text('Удаление профиля'),
         content: const Text(
@@ -401,6 +416,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   Future<void> _addAddress() async {
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
+      barrierDismissible: false,
       builder: (_) => const _AddressModal(),
     );
     if (result == null) return;
@@ -423,6 +439,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   Future<void> _editAddress(Map<String, dynamic> address) async {
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
+      barrierDismissible: false,
       builder: (_) => _AddressModal(initial: address),
     );
     if (result == null) return;
@@ -448,7 +465,8 @@ class _ProfileScreenState extends State<ProfileScreen>
   Future<void> _deleteAddress(Map<String, dynamic> address) async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      barrierDismissible: false,
+      builder: (_) => AppAlertDialog(
         title: const Text('Удалить адрес?'),
         content: Text('Адрес «${_addressLine(address)}» будет удалён.'),
         actions: [
@@ -491,7 +509,8 @@ class _ProfileScreenState extends State<ProfileScreen>
   Future<void> _deleteReview(Map<String, dynamic> review) async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      barrierDismissible: false,
+      builder: (_) => AppAlertDialog(
         title: const Text('Удалить отзыв?'),
         content: const Text('Это действие нельзя отменить.'),
         actions: [
@@ -532,7 +551,8 @@ class _ProfileScreenState extends State<ProfileScreen>
     final ctrl = TextEditingController(text: c['name']?.toString() ?? '');
     final newName = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      barrierDismissible: false,
+      builder: (ctx) => AppAlertDialog(
         title: const Text('Имя (раз в месяц)'),
         content: TextField(
           controller: ctrl,
@@ -571,6 +591,7 @@ class _ProfileScreenState extends State<ProfileScreen>
     final now = DateTime.now();
     final picked = await showDatePicker(
       context: context,
+      barrierDismissible: false,
       initialDate: _parseBirthdayDate(c['birthday']) ?? DateTime(now.year - 30, 1, 1),
       firstDate: DateTime(1900),
       lastDate: now,
@@ -1550,6 +1571,22 @@ class _ProfileScreenState extends State<ProfileScreen>
                       ),
                     ),
                 ],
+              ),
+            ] else if (canCancel && (status == 'Новый' || status == 'На кухне') && _isOnlinePaidOrder(order)) ...[
+              const SizedBox(height: 8),
+              const Divider(height: 1),
+              const SizedBox(height: 6),
+              const Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  'Оплаченный онлайн-заказ\nотменяется через оператора',
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: Colors.black54,
+                    height: 1.2,
+                  ),
+                ),
               ),
             ] else if (canCancel && (status == 'Новый' || status == 'На кухне')) ...[
               const SizedBox(height: 8),
