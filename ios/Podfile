@@ -28,6 +28,9 @@ flutter_ios_podfile_setup
 target 'Runner' do
   use_frameworks!
 
+  # Yandex Pay SDK 2.14.2 (native pod is not published in CocoaPods trunk).
+  pod 'YandexPaySDK', :git => 'https://github.com/yandexmobile/yandex-pay-ios.git', :tag => 'v2.14.2'
+
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
   target 'RunnerTests' do
     inherit! :search_paths

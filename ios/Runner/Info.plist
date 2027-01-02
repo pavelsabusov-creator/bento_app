@@ -30,6 +30,23 @@
 	<array>
 		<string>max</string>
 	</array>
+	<key>YANDEX_PAY_CLIENT_ID</key>
+	<string>57f87fd19b6543f189b1a93a3f4bec7d</string>
+	<key>YANDEX_CLIENT_ID</key>
+	<string>57f87fd19b6543f189b1a93a3f4bec7d</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>YandexLoginSDK</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>yx57f87fd19b6543f189b1a93a3f4bec7d</string>
+			</array>
+		</dict>
+	</array>
 		<key>NSCameraUsageDescription</key>
 		<string>Доступ к камере нужен, чтобы сфотографировать блюдо или прикрепить фото к отзыву.</string>
 		<key>NSPhotoLibraryAddUsageDescription</key>
